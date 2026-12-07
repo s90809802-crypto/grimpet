@@ -22,7 +22,7 @@ function fallbackBridge() {
       version: '0.0.0', platform: 'browser', hideKey: 'Ctrl+Shift+Y', smoke: false }),
     set: (k, v) => { settings[k] = v; stateCb({ settings: { ...settings }, lang: settings.lang || 'ko', displays: [{ id: 1, bounds: wa, workArea: wa }], onBattery: false }); },
     onState: (cb) => { stateCb = cb; }, onCommand: noop,
-    notify: noop, ready: noop, moveTo: noop, setClickThrough: noop, focus: noop, status: noop, menu: noop, hide: noop, snooze: noop, open: noop, log: noop,
+    blur: noop, reload: () => location.reload(), notify: noop, ready: noop, moveTo: noop, setClickThrough: noop, focus: noop, status: noop, menu: noop, hide: noop, snooze: noop, open: noop, log: noop,
     checkUpdate: async () => ({ status: 'latest' }), pickImage: async () => null, saveImage: async () => true, clearImage: async () => true,
     pickSounds: async () => [], loadSound: async () => null, deleteSound: async () => true,
     exportBackup: async () => ({ status: 'ok' }), importBackup: async () => ({ status: 'canceled' }), reset: async () => false,
@@ -99,6 +99,9 @@ function moveWindow() { bridge.moveTo(Math.round(pos.x), Math.round(pos.y)); upd
 let lastShift = null;
 function updateShift(force = false) {
   const s = REAL ? G.panelShift(pos.x, size.w, 330, wa) : Number(query.get('shift')) || 0;
+  // 화면이 낮아 창 위쪽이 화면 밖으로 나가 있으면, 카드와 설정 창의 높이를 보이는 만큼으로 줄인다
+  const avail = REAL ? Math.max(200, Math.min(size.h, pos.y + size.h - wa.y)) : window.innerHeight;
+  document.documentElement.style.setProperty('--avail', `${avail}px`);
   if (s === lastShift && !force) return;
   lastShift = s;
   document.documentElement.style.setProperty('--shift', `${s}px`);
@@ -155,7 +158,7 @@ function fireSound(event) {
 }
 let audioCtx = null;
 function chime(kind = 'up') {
-  if (!prefs.chime || !prefs.snd.on || !settings.visible) return;
+  if (!prefs.chime || !prefs.snd.on) return; // 펫이 숨어 있어도 뽀모도로 알림음은 울린다
   if (prefs.snd.quiet && PF.inQuietHours(now(), prefs.quiet)) return;
   try {
     audioCtx ||= new AudioContext();
@@ -355,12 +358,14 @@ function tickTimer() {
     timer.lastTickAt = nowMs;
     startAction('idle', 30);
     updatePill(); syncStatus(); saveLive();
+    notifyIfHidden('paused');
     return;
   }
   const st = pomoState();
   if (st.paused) { timer.lastTickAt = nowMs; updatePill(st); return; }
   if (timer.lastPhase === 'focus') { timer.acc += Math.min(5, (nowMs - timer.lastTickAt) / 1000); if (timer.acc >= 20) flushFocus(); }
   timer.lastTickAt = nowMs;
+  if (Math.floor(nowMs / 1000) % 20 === 0) saveLive(); // 쉬는 시간에도 진행을 적어 둔다
   if (st.phase !== timer.lastPhase || st.round !== timer.lastRound) {
     flushFocus();
     const ev = st.phase === 'focus' ? 'focus' : st.phase === 'break' ? 'brk' : 'done';
@@ -384,7 +389,16 @@ function tickTimer() {
   if (isOpen('card')) $('card-timer').innerHTML = timerChip();
 }
 setInterval(tickTimer, 1000);
-window.addEventListener('beforeunload', flushFocus);
+let reloading = false;
+window.addEventListener('beforeunload', () => { if (!reloading) flushFocus(); });
+// 백업 불러오기·처음으로: 하던 것을 조용히 멈추고, 옛 내용이 다시 저장되지 않게 한 뒤 화면을 새로 읽는다
+function hardReload(fill) {
+  reloading = true;
+  timer.mode = null; timer.acc = 0;
+  stopSound();
+  try { localStorage.clear(); for (const [k, v] of Object.entries(fill || {})) localStorage.setItem(k, v); } catch { /* 무시 */ }
+  bridge.reload();
+}
 $('pill-pause').addEventListener('click', togglePause);
 $('pill-stop').addEventListener('click', stopPomodoro);
 
@@ -434,8 +448,9 @@ function openPanel(id) {
   setIgnore(false);
   if (id !== 'card') bridge.focus();
 }
-function closePanel(id) { $(id).classList.add('hidden'); clearTimeout(cardTimer); }
-function closeAll() { for (const p of PANELS) if (!(p === 'onboard' && !settings.onboarded)) $(p).classList.add('hidden'); clearTimeout(cardTimer); }
+function releaseFocus() { if (!anyPanelOpen()) bridge.blur(); } // 창을 다 닫으면 키보드를 원래 쓰던 앱에 돌려준다
+function closePanel(id) { $(id).classList.add('hidden'); clearTimeout(cardTimer); releaseFocus(); }
+function closeAll() { for (const p of PANELS) if (!(p === 'onboard' && !settings.onboarded)) $(p).classList.add('hidden'); clearTimeout(cardTimer); releaseFocus(); }
 window.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
   if (isOpen('imgedit')) return closeImgEdit();
@@ -493,7 +508,7 @@ let cardTimer = null;
 function toggleCard(force) {
   const open = force === undefined ? !isOpen('card') : force;
   clearTimeout(cardTimer);
-  if (!open) { $('card').classList.add('hidden'); return; }
+  if (!open) { $('card').classList.add('hidden'); releaseFocus(); return; }
   fillCard();
   openPanel('card');
   cardTimer = setTimeout(() => $('card').classList.add('hidden'), 30000);
@@ -578,8 +593,15 @@ function setIgnore(v) {
   bridge.setClickThrough(v);
 }
 const drag = { active: false, moved: false, sx: 0, sy: 0, px: 0, py: 0 };
-let hoverUntil = 0;
+function endDrag(click) {
+  if (!drag.active) return;
+  drag.active = false;
+  if (!drag.moved) { if (click) { fireSound('click'); toggleCard(); } return; }
+  if (pos.y < floor() - 2) { state.vy = 0; startAction('fall', 10); } else { pos.y = floor(); moveWindow(); startAction('idle', 2.5); }
+  kick();
+}
 window.addEventListener('mousemove', (e) => {
+  if (drag.active && !(e.buttons & 1)) endDrag(false); // 단추를 뗀 걸 놓쳤으면 여기서 끝낸다
   if (drag.active) {
     const dx = e.screenX - drag.sx, dy = e.screenY - drag.sy;
     if (!drag.moved && Math.abs(dx) + Math.abs(dy) > 4) { drag.moved = true; startAction('drag', 3600); hideBubble(); toggleCard(false); }
@@ -595,7 +617,6 @@ window.addEventListener('mousemove', (e) => {
   setIgnore(!overInteractive(e.clientX, e.clientY));
   trackPat(e.clientX, e.clientY);
   if (inRect(e.clientX, e.clientY, petRect) && !timer.mode) { // 마우스를 올리면 걷다가 멈춘다 (누르기 쉽게)
-    hoverUntil = performance.now() + 2500;
     if (state.action === 'walk') startAction('idle', 2.5);
   }
 });
@@ -606,12 +627,8 @@ window.addEventListener('mousedown', (e) => {
   Object.assign(drag, { active: true, moved: false, sx: e.screenX, sy: e.screenY, px: pos.x, py: pos.y });
   if (state.action === 'walk') startAction('idle', 4);
 });
-window.addEventListener('mouseup', () => {
-  if (!drag.active) return;
-  drag.active = false;
-  if (!drag.moved) { fireSound('click'); toggleCard(); return; }
-  if (pos.y < floor() - 2) { state.vy = 0; startAction('fall', 10); } else { pos.y = floor(); moveWindow(); startAction('idle', 2.5); }
-});
+window.addEventListener('mouseup', () => endDrag(true));
+window.addEventListener('blur', () => endDrag(false));
 window.addEventListener('contextmenu', (e) => {
   e.preventDefault();
   if (inRect(e.clientX, e.clientY, petRect) && !modalOpen()) bridge.menu();
@@ -711,7 +728,7 @@ function renderCharacter() {
   segSelect('c-opacity', settings.opacity, (v) => bridge.set('opacity', Number(v)));
   segSelect('c-face', prefs.face, (v) => { prefs.face = v; savePrefs(); pet.setFace(v); renderCharacter(); });
   $('c-stay').checked = prefs.stay;
-  $('c-name').value = userName;
+  if (document.activeElement !== $('c-name')) $('c-name').value = userName;
 }
 async function pickFor(key) {
   $('img-error').textContent = '';
@@ -1048,22 +1065,22 @@ for (const [id, key] of [['g-autolaunch', 'autoLaunch'], ['g-busy', 'hideBusy'],
 }
 function localDump() {
   const out = {};
-  try { for (const k of Object.keys(localStorage)) if (!k.startsWith('used-')) out[k] = localStorage.getItem(k); } catch { /* 무시 */ }
+  try { for (const k of Object.keys(localStorage)) if (!k.startsWith('used-') && !['pomoLive', 'justImported'].includes(k)) out[k] = localStorage.getItem(k); } catch { /* 무시 */ }
   return out;
 }
 $('g-export').addEventListener('click', async () => {
   flushFocus();
   const r = await bridge.exportBackup(localDump());
   bridge.focus();
-  $('g-backup-msg').textContent = r.status === 'ok' ? t('gen.exported') : r.status === 'fail' ? t('gen.importFail') : '';
+  $('g-backup-msg').textContent = { ok: t('gen.exported'), fail: t('gen.exportFail'), toobig: t('gen.exportBig') }[r.status] || '';
 });
 $('g-import').addEventListener('click', async () => {
   const r = await bridge.importBackup();
   bridge.focus();
+  if (r.status === 'notbackup') { $('g-backup-msg').textContent = t('gen.notBackup'); return; }
   if (r.status === 'fail') { $('g-backup-msg').textContent = t('gen.importFail'); return; }
   if (r.status !== 'ok') return;
-  try { localStorage.clear(); for (const [k, v] of Object.entries(r.local || {})) localStorage.setItem(k, v); } catch { /* 무시 */ }
-  location.reload();
+  hardReload({ ...(r.local || {}), justImported: '1' });
 });
 $('g-update').addEventListener('click', async () => {
   $('g-version').textContent = '…';
@@ -1077,8 +1094,7 @@ $('g-reset').addEventListener('click', async () => {
   const ok = await bridge.reset();
   bridge.focus();
   if (!ok) return;
-  try { localStorage.clear(); } catch { /* 무시 */ }
-  location.reload();
+  hardReload();
 });
 
 // ---------- 처음 안내 ----------
@@ -1154,7 +1170,7 @@ bridge.onState((s) => {
   applyLook();
   if (isOpen('settings')) selectTab(settingsTab);
   if (!drag.active && !['fall'].includes(state.action)) settle();
-  if (!settings.visible) { stopSound(); hideBubble(); }
+  if (!settings.visible) { stopSound(); hideBubble(); endDrag(false); }
   if (settings.visible && !before.wasVisible) { state.until = 0; nextBubbleAt = Math.max(nextBubbleAt, performance.now() + 4000); }
   syncStatus();
   kick();
@@ -1166,7 +1182,7 @@ bridge.onCommand((name, arg) => {
   else if (name === 'pomo-stop') stopPomodoro();
   else if (name === 'toggle-stay') { prefs.stay = !prefs.stay; savePrefs(); if (prefs.stay && state.action === 'walk') startAction('idle', 3); if (isOpen('settings')) selectTab(settingsTab); syncStatus(); }
   else if (name === 'home') { pos = { ...arg }; settle(); startAction('happy', 2); }
-  else if (name === 'away') { away = !!arg; state.until = 0; }
+  else if (name === 'away') { away = !!arg; state.until = 0; document.body.classList.toggle('away', away && !timer.mode); }
   else if (name === 'update') { update = arg; if (isOpen('card')) fillCard(); if (store.get('updateSaid', '') !== arg.version) { store.set('updateSaid', arg.version); say('update', {}, { force: true }); } }
   else if (name === 'suspend') { flushFocus(); }
   kick();
@@ -1178,10 +1194,12 @@ let lastFrame = 0;
 let lastRect = 0;
 let needsFrames = true;
 let rafOn = false;
-function kick() { if (!rafOn) { rafOn = true; requestAnimationFrame(frame); } }
+let idleTimer = null;
+function kick() { clearTimeout(idleTimer); idleTimer = null; if (!rafOn) { rafOn = true; requestAnimationFrame(frame); } }
+const kickLater = (ms) => { clearTimeout(idleTimer); idleTimer = setTimeout(kick, ms); };
 function frame(nowMs) {
   rafOn = false;
-  if (!settings.visible) { last = nowMs; setTimeout(kick, 1000); return; }
+  if (!settings.visible) { last = nowMs; kickLater(1000); return; }
   const fps = onBattery ? 20 : 30;
   if (nowMs - lastFrame < 1000 / fps - 1) { kick(); return; }
   const dt = Math.min(0.1, (nowMs - last) / 1000);
@@ -1204,12 +1222,12 @@ function frame(nowMs) {
   needsFrames = pet.setPose(drag.active && drag.moved ? 'drag' : state.action, state.t);
   if (nowMs - lastRect > 200 || needsFrames) { refreshRect(); lastRect = nowMs; }
   // 가만히 있는 동작은 CSS가 움직이므로 1초에 4번만 확인한다
-  if (needsFrames || drag.active) kick(); else setTimeout(kick, 250);
+  if (needsFrames || drag.active) kick(); else kickLater(250);
 }
 
 // ---------- 시작 ----------
+bridge.setClickThrough(true); // 새로 읽은 뒤에도 메인과 상태가 같도록 처음 값을 알린다
 applyI18n();
-if (store.get('face', null)) store.del('face');
 await pet.setImages(images);
 applyLook();
 if (REAL) settle(); else { pos = { x: 0, y: 0 }; }
@@ -1228,5 +1246,6 @@ if (query.get('settings')) openSettings(query.get('settings'));
 if (query.get('pomo')) openPomo();
 if (query.get('pomoRun')) { startPomodoro({ rounds: 4, focusMin: 25, breakMin: 5 }); hideBubble(); if (query.get('pomoRun') === 'break') timer.clock.startedAt -= 26 * 60e3; }
 if (query.get('hearts')) setTimeout(hearts, 300);
+if (store.get('justImported', '')) { store.del('justImported'); setTimeout(() => { openSettings('general'); $('g-backup-msg').textContent = t('gen.imported'); }, 600); }
 window.__ready = true;
 bridge.ready();

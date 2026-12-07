@@ -57,7 +57,7 @@
       'gen.font': '글자 크기', 'gen.fontS': '작게', 'gen.fontM': '보통', 'gen.fontL': '크게', 'gen.fontXl': '아주 크게', 'gen.lang': '언어',
       'gen.auto': '자동으로', 'gen.autoLaunch': '컴퓨터 켤 때 같이 켜기', 'gen.hideBusy': '전체 화면·발표 중엔 숨기', 'gen.hideBusyHint': '(영상, 게임, 발표)', 'gen.hideMeet': '줌 회의 중엔 숨기',
       'gen.noCapture': '화면 공유·녹화에 안 보이기', 'gen.noCaptureHint': '(일부 프로그램에선 안 될 수 있어요)', 'gen.shortcut': '숨기기·보이기 단축키: {key}', 'gen.shortcutFail': '단축키 {key} 는 다른 프로그램이 쓰고 있어서 쓸 수 없어요.',
-      'gen.backup': '백업', 'gen.export': '백업 파일 만들기', 'gen.import': '백업 불러오기', 'gen.exported': '백업 파일을 만들었어요.', 'gen.imported': '백업을 불러왔어요.', 'gen.importFail': '이 파일은 그림펫 백업이 아니에요.', 'gen.importConfirm': '지금 설정·그림·소리를 백업 내용으로 바꿀까요?',
+      'gen.backup': '백업', 'gen.export': '백업 파일 만들기', 'gen.import': '백업 불러오기', 'gen.exported': '백업 파일을 만들었어요.', 'gen.imported': '백업을 불러왔어요.', 'gen.importFail': '백업을 불러오지 못했어요. 원래 내용은 그대로예요.', 'gen.notBackup': '이 파일은 그림펫 백업이 아니에요.', 'gen.exportFail': '백업 파일을 만들지 못했어요.', 'gen.exportBig': '그림과 소리가 200MB를 넘어서 백업할 수 없어요. 소리를 몇 개 지워 주세요.', 'gen.importConfirm': '지금 설정·그림·소리를 백업 내용으로 바꿀까요?',
       'gen.about': '정보', 'gen.version': '그림펫 {v}', 'gen.privacy': '그림·소리·설정은 이 컴퓨터에만 저장돼요. 인터넷은 새 버전이 나왔는지 확인할 때만 써요.',
       'gen.checkUpdate': '새 버전 확인', 'gen.upToDate': '지금이 가장 새 버전이에요.', 'gen.updateFound': '새 버전 v{v} 이 나왔어요.', 'gen.updateFail': '확인하지 못했어요. 인터넷 연결을 확인해 주세요.',
       'gen.help': '도움말·문의', 'gen.logs': '오류 기록 폴더', 'gen.guide': '처음 안내 다시 보기', 'gen.reset': '모든 설정 처음으로', 'gen.resetConfirm': '설정·그림·소리·기록을 모두 지우고 처음 상태로 돌릴까요? 되돌릴 수 없어요.',
@@ -118,7 +118,7 @@
       'gen.font': 'Text size', 'gen.fontS': 'Small', 'gen.fontM': 'Normal', 'gen.fontL': 'Large', 'gen.fontXl': 'Extra large', 'gen.lang': 'Language',
       'gen.auto': 'Automatic', 'gen.autoLaunch': 'Open when the computer starts', 'gen.hideBusy': 'Hide during full screen or presentations', 'gen.hideBusyHint': '(videos, games, slides)', 'gen.hideMeet': 'Hide during Zoom meetings',
       'gen.noCapture': 'Hide from screen sharing and recording', 'gen.noCaptureHint': '(may not work in every app)', 'gen.shortcut': 'Hide/show shortcut: {key}', 'gen.shortcutFail': 'The shortcut {key} is taken by another app, so it isn\'t available.',
-      'gen.backup': 'Backup', 'gen.export': 'Create backup file', 'gen.import': 'Restore backup', 'gen.exported': 'Backup file created.', 'gen.imported': 'Backup restored.', 'gen.importFail': 'That file isn\'t a Grim Pet backup.', 'gen.importConfirm': 'Replace your current settings, drawings and sounds with this backup?',
+      'gen.backup': 'Backup', 'gen.export': 'Create backup file', 'gen.import': 'Restore backup', 'gen.exported': 'Backup file created.', 'gen.imported': 'Backup restored.', 'gen.importFail': 'Couldn\'t restore the backup. Your current data is unchanged.', 'gen.notBackup': 'That file isn\'t a Grim Pet backup.', 'gen.exportFail': 'Couldn\'t create the backup file.', 'gen.exportBig': 'Your drawings and sounds are over 200 MB, so they can\'t be backed up. Remove a few sounds first.', 'gen.importConfirm': 'Replace your current settings, drawings and sounds with this backup?',
       'gen.about': 'About', 'gen.version': 'Grim Pet {v}', 'gen.privacy': 'Drawings, sounds and settings are stored only on this computer. The internet is used only to check for a new version.',
       'gen.checkUpdate': 'Check for updates', 'gen.upToDate': 'You\'re on the latest version.', 'gen.updateFound': 'Version v{v} is available.', 'gen.updateFail': 'Couldn\'t check. Make sure you\'re online.',
       'gen.help': 'Help and feedback', 'gen.logs': 'Error log folder', 'gen.guide': 'Show the welcome guide', 'gen.reset': 'Reset everything', 'gen.resetConfirm': 'Erase all settings, drawings, sounds and records and start fresh? This can\'t be undone.',
@@ -135,7 +135,9 @@
     let s = table[key];
     if (s === undefined) s = STR.ko[key];
     if (s === undefined) return key;
-    return vars ? s.replace(/\{(\w+)\}/g, (_m, k) => (vars[k] === undefined || vars[k] === null ? '' : String(vars[k]))) : s;
+    if (!vars) return s;
+    const out = s.replace(/\{(\w+)\}/g, (_m, k) => (vars[k] === undefined || vars[k] === null ? '' : String(vars[k])));
+    return lang === 'en' && Number(vars.n) === 1 ? out.replace(/\b1 days\b/, '1 day') : out; // 영어 단수
   }
 
   // 설정에 고른 언어가 없으면 컴퓨터 언어를 따른다 (한국어가 아니면 영어)

@@ -7,6 +7,8 @@ contextBridge.exposeInMainWorld('pet', {
   moveTo: (x, y) => ipcRenderer.send('pet:move', x, y),
   setClickThrough: (ignore) => ipcRenderer.send('pet:click-through', ignore),
   focus: () => ipcRenderer.send('pet:focus'),
+  blur: () => ipcRenderer.send('pet:blur'),
+  reload: () => ipcRenderer.send('pet:reload'),
   set: (key, value) => ipcRenderer.send('pet:set', key, value),
   status: (s) => ipcRenderer.send('pet:status', s),
   menu: () => ipcRenderer.send('pet:menu'),

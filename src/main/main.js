@@ -3,6 +3,8 @@ const { app, BrowserWindow, Tray, Menu, Notification, ipcMain, screen, nativeIma
 const { execFile, spawn } = require('node:child_process');
 const path = require('node:path');
 const fs = require('node:fs');
+const fsp = fs.promises;
+const os = require('node:os');
 const I18n = require('../shared/i18n.js');
 const G = require('../shared/geometry.js');
 const { isNewerVersion } = require('../shared/remote.js');
@@ -60,6 +62,8 @@ let snoozeUntil = 0;
 let hideKeyOk = false;
 let status = { dday: null, pomo: 'idle', hasImage: false, stay: false }; // 화면이 알려 주는 상태 (메뉴 글자용)
 let quitting = false;
+let ignoring = true;   // 지금 클릭 통과 중인지
+let dialogOpen = false;
 
 const userDir = () => app.getPath('userData');
 const settingsPath = () => path.join(userDir(), 'settings.json');
@@ -96,6 +100,9 @@ function saveSettingsNow() {
   } catch (e) { log('settings save failed', e); }
 }
 function saveSettings() { if (!saveTimer) saveTimer = setTimeout(saveSettingsNow, 400); }
+// 걷는 동안에는 위치가 계속 바뀌므로, 멈춘 뒤 3초가 지나야 한 번 적는다
+let posTimer = null;
+function savePosSoon() { clearTimeout(posTimer); posTimer = setTimeout(saveSettingsNow, 3000); }
 
 function applyAutoLaunch() {
   if (!app.isPackaged) return;
@@ -144,6 +151,10 @@ function createWindow() {
   applyCapture();
   win.setIgnoreMouseEvents(true, { forward: true });
   win.webContents.on('will-navigate', (e) => e.preventDefault());
+  // 화면을 새로 읽을 때는 클릭 통과 상태를 처음 값으로 맞춘다 (어긋나면 투명한 창이 다른 앱의 클릭을 가로챈다)
+  win.webContents.on('did-start-loading', () => { ignoring = true; if (win) win.setIgnoreMouseEvents(true, { forward: true }); });
+  win.webContents.on('did-finish-load', () => { try { win.webContents.setZoomFactor(1); win.webContents.setVisualZoomLevelLimits(1, 1); } catch { /* 무시 */ } });
+  win.on('close', (e) => { if (!quitting) e.preventDefault(); }); // 단축키로 창이 닫혀 펫이 사라지는 일을 막는다
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('render-process-gone', (_e, d) => { log('renderer gone', d.reason); if (!quitting && d.reason !== 'clean-exit') setTimeout(() => { if (win) win.reload(); }, 1000); });
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
@@ -218,7 +229,7 @@ function buildMenu() {
        { label: t('menu.pomoStop'), click: () => command('pomo-stop') }];
   const snoozing = Date.now() < snoozeUntil;
   return Menu.buildFromTemplate([
-    { label: status.dday || t('menu.noDday'), enabled: !status.dday, click: () => command('open-settings', 'dday') },
+    { label: status.dday ? status.dday.replace(/&/g, '&&') : t('menu.noDday'), enabled: !status.dday, click: () => command('open-settings', 'dday') },
     ...(update ? [{ label: t('menu.update', { v: update.version }), click: openDownloadPage }] : []),
     { type: 'separator' },
     ...(status.hasImage ? [] : [{ label: t('menu.addDrawing'), click: () => command('open-settings', 'character') }]),
@@ -256,12 +267,13 @@ function bringHome() {
   command('home', p);
 }
 
+const SYS32 = path.join(process.env.SystemRoot || process.env.windir || 'C:\\Windows', 'System32');
 // ---------- 자동 숨김: 줌 회의, 전체 화면·발표(윈도우), 자리 비움 ----------
 function checkMeeting() {
   if (!settings.hideMeet) { if (inMeeting) { inMeeting = false; applyVisibility(); } return; }
   const done = (running) => { if (running !== inMeeting) { inMeeting = running; applyVisibility(); } };
   if (process.platform === 'darwin') execFile('/bin/ps', ['-axco', 'comm'], (err, out) => done(!err && /\bCptHost\b/.test(out)));
-  else if (process.platform === 'win32') execFile('tasklist', ['/FI', 'IMAGENAME eq CptHost.exe', '/NH'], { windowsHide: true }, (err, out) => done(!err && /CptHost\.exe/i.test(out)));
+  else if (process.platform === 'win32') execFile(path.join(SYS32, 'tasklist.exe'), ['/FI', 'IMAGENAME eq CptHost.exe', '/NH'], { windowsHide: true }, (err, out) => done(!err && /CptHost\.exe/i.test(out)));
 }
 // 윈도우: "지금 알림을 띄워도 되는지" 묻는 시스템 기능으로 전체 화면·발표 상태를 안다 (맥은 창 설정으로 처리)
 let busyProc = null;
@@ -277,10 +289,10 @@ function watchBusy() {
   const script = [
     '$sig = \'[DllImport("shell32.dll")] public static extern int SHQueryUserNotificationState(out int s);\'',
     '$q = Add-Type -MemberDefinition $sig -Name Quns -Namespace GrimPet -PassThru',
-    'while ($true) { $s = 0; [void]$q::SHQueryUserNotificationState([ref]$s); [Console]::Out.WriteLine($s); Start-Sleep -Seconds 4 }',
+    `while ($true) { if (-not (Get-Process -Id ${process.pid} -ErrorAction SilentlyContinue)) { exit }; $s = 0; [void]$q::SHQueryUserNotificationState([ref]$s); try { [Console]::Out.WriteLine($s) } catch { exit }; Start-Sleep -Seconds 4 }`,
   ].join('; ');
   try {
-    busyProc = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+    busyProc = spawn(path.join(SYS32, 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
     busyProc.stdout.on('data', (buf) => {
       const last = String(buf).trim().split(/\s+/).pop();
       busyRaw = last;
@@ -293,6 +305,8 @@ function watchBusy() {
 }
 let away = false;
 function checkIdle() {
+  // 윈도우가 마우스 감시를 끊어 버렸을 때를 대비해 클릭 통과 상태를 주기적으로 다시 건다
+  if (win && ignoring && win.isVisible()) { try { win.setIgnoreMouseEvents(true, { forward: true }); } catch { /* 무시 */ } }
   let idle = 0;
   try { idle = powerMonitor.getSystemIdleTime(); } catch { return; }
   const nowAway = idle >= 300;
@@ -316,6 +330,24 @@ async function checkForUpdate() {
 }
 function openDownloadPage() { shell.openExternal(DOWNLOAD_PAGE); }
 
+// 파일 고르기·확인 창: 한 번에 하나만, 그동안 펫 창이 그 위를 덮지 않게 한다
+async function withDialog(fn, fallback) {
+  if (dialogOpen) return fallback;
+  dialogOpen = true;
+  try { if (win) win.setAlwaysOnTop(false); return await fn(); }
+  finally { dialogOpen = false; if (win) win.setAlwaysOnTop(true, 'floating'); }
+}
+// 아이폰 사진(HEIC)은 맥에 들어 있는 변환 도구로 PNG로 바꿔서 연다
+function heicToDataUrl(file) {
+  return new Promise((resolve) => {
+    if (process.platform !== 'darwin') { resolve(null); return; }
+    const tmp = path.join(os.tmpdir(), `grimpet-${Date.now()}.png`);
+    execFile('/usr/bin/sips', ['-s', 'format', 'png', '-Z', '1600', file, '--out', tmp], (err) => {
+      if (err) { resolve(null); return; }
+      fs.readFile(tmp, (e2, buf) => { fs.unlink(tmp, () => {}); resolve(e2 ? null : `data:image/png;base64,${buf.toString('base64')}`); });
+    });
+  });
+}
 // ---------- 그림 ----------
 function loadImages() {
   const out = {};
@@ -324,23 +356,23 @@ function loadImages() {
   }
   return out;
 }
-ipcMain.handle('pet:pick-image', async () => {
-  const r = await dialog.showOpenDialog({ title: t('img.pickTitle'), properties: ['openFile'], filters: [{ name: t('img.filter'), extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'heic', 'heif'] }] });
+const IMAGE_EXTS = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', ...(process.platform === 'darwin' ? ['heic', 'heif'] : [])];
+ipcMain.handle('pet:pick-image', () => withDialog(async () => {
+  const r = await dialog.showOpenDialog({ title: t('img.pickTitle'), properties: ['openFile'], filters: [{ name: t('img.filter'), extensions: IMAGE_EXTS }] });
   if (r.canceled || !r.filePaths[0]) return null;
   const file = r.filePaths[0];
   try {
     const ext = path.extname(file).slice(1).toLowerCase();
-    if (fs.statSync(file).size > 25 * 1024 * 1024) return { error: 'img.errBig' };
+    if ((await fsp.stat(file)).size > 25 * 1024 * 1024) return { error: 'img.errBig' };
     if (ext === 'heic' || ext === 'heif') {
-      const img = nativeImage.createFromPath(file);
-      if (img.isEmpty()) return { error: 'img.errOpen' };
-      return { dataUrl: img.toDataURL() };
+      const url = await heicToDataUrl(file);
+      return url ? { dataUrl: url } : { error: 'img.errOpen' };
     }
     const mime = { jpg: 'jpeg', jpeg: 'jpeg', png: 'png', webp: 'webp', gif: 'gif', bmp: 'bmp' }[ext];
     if (!mime) return { error: 'img.errOpen' };
-    return { dataUrl: `data:image/${mime};base64,${fs.readFileSync(file).toString('base64')}` };
+    return { dataUrl: `data:image/${mime};base64,${(await fsp.readFile(file)).toString('base64')}` };
   } catch (e) { log('pick-image', e); return { error: 'img.errOpen' }; }
-});
+}, null));
 ipcMain.handle('pet:save-image', (_e, state, dataUrl) => {
   if (!IMAGE_STATES.includes(state) || typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/png;base64,') || dataUrl.length > 12e6) return false;
   try {
@@ -359,24 +391,24 @@ ipcMain.handle('pet:clear-image', (_e, state) => {
 const SOUND_EXTS = ['mp3', 'm4a', 'aac', 'wav', 'ogg', 'oga', 'webm', 'flac'];
 const SOUND_MIME = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', ogg: 'audio/ogg', oga: 'audio/ogg', webm: 'audio/webm', flac: 'audio/flac' };
 const safeId = (id) => typeof id === 'string' && /^s[0-9a-z]{4,30}$/.test(id);
-ipcMain.handle('pet:pick-sounds', async () => {
+ipcMain.handle('pet:pick-sounds', () => withDialog(async () => {
   const r = await dialog.showOpenDialog({ title: t('snd.pickTitle'), properties: ['openFile', 'multiSelections'], filters: [{ name: t('snd.filter'), extensions: SOUND_EXTS }] });
   if (r.canceled) return [];
   const out = [];
-  try { fs.mkdirSync(soundDir(), { recursive: true }); } catch (e) { log('sound dir', e); return []; }
+  try { await fsp.mkdir(soundDir(), { recursive: true }); } catch (e) { log('sound dir', e); return []; }
   for (const file of r.filePaths.slice(0, 20)) {
     const ext = path.extname(file).slice(1).toLowerCase();
     const name = path.basename(file);
     try {
       if (!SOUND_EXTS.includes(ext)) { out.push({ name, error: 'snd.errType' }); continue; }
-      if (fs.statSync(file).size > 15 * 1024 * 1024) { out.push({ name, error: 'snd.errBig' }); continue; }
+      if ((await fsp.stat(file)).size > 15 * 1024 * 1024) { out.push({ name, error: 'snd.errBig' }); continue; }
       const id = `s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-      fs.copyFileSync(file, path.join(soundDir(), `${id}.${ext}`));
+      await fsp.copyFile(file, path.join(soundDir(), `${id}.${ext}`));
       out.push({ id, name, ext });
     } catch (e) { log('pick-sound', e); out.push({ name, error: 'snd.errType' }); }
   }
   return out;
-});
+}, []));
 ipcMain.handle('pet:load-sound', (_e, id, ext) => {
   if (!safeId(id) || !SOUND_EXTS.includes(ext)) return null;
   try { return `data:${SOUND_MIME[ext]};base64,${fs.readFileSync(path.join(soundDir(), `${id}.${ext}`)).toString('base64')}`; } catch { return null; }
@@ -388,56 +420,75 @@ ipcMain.handle('pet:delete-sound', (_e, id, ext) => {
 });
 
 // ---------- 백업·복원·처음으로 ----------
-function readDirFiles(dir, okName) {
+const BACKUP_MAX = 200 * 1024 * 1024; // 백업에 담을 수 있는 그림·소리의 합
+async function dirSize(dir, okName) {
+  let sum = 0;
+  try { for (const f of await fsp.readdir(dir)) if (okName(f)) sum += (await fsp.stat(path.join(dir, f))).size; } catch { /* 폴더 없음 */ }
+  return sum;
+}
+async function readDirFiles(dir, okName) {
   const out = {};
-  try { for (const f of fs.readdirSync(dir)) if (okName(f)) out[f] = fs.readFileSync(path.join(dir, f)).toString('base64'); } catch { /* 폴더 없음 */ }
+  try { for (const f of await fsp.readdir(dir)) if (okName(f)) out[f] = (await fsp.readFile(path.join(dir, f))).toString('base64'); } catch { /* 폴더 없음 */ }
   return out;
 }
 const okImageName = (f) => IMAGE_STATES.some((k) => f === `${k}.png`);
 const okSoundName = (f) => { const m = /^(s[0-9a-z]{4,30})\.([a-z0-9]+)$/.exec(f); return !!m && SOUND_EXTS.includes(m[2]); };
-function wipeDir(dir, okName) {
-  try { for (const f of fs.readdirSync(dir)) if (okName(f)) fs.unlinkSync(path.join(dir, f)); } catch { /* 폴더 없음 */ }
+async function wipeDir(dir, okName) {
+  try { for (const f of await fsp.readdir(dir)) if (okName(f)) await fsp.unlink(path.join(dir, f)); } catch { /* 폴더 없음 */ }
 }
-ipcMain.handle('pet:export', async (_e, local) => {
+// 새 내용을 옆 폴더에 다 쓴 뒤에 바꿔 끼운다 (중간에 실패해도 원래 것이 남게)
+async function swapDir(dir, files) {
+  const fresh = `${dir}.new`, old = `${dir}.old`;
+  await fsp.rm(fresh, { recursive: true, force: true });
+  await fsp.mkdir(fresh, { recursive: true });
+  for (const [f, b64] of Object.entries(files)) await fsp.writeFile(path.join(fresh, f), Buffer.from(b64, 'base64'));
+  await fsp.rm(old, { recursive: true, force: true });
+  try { await fsp.rename(dir, old); } catch { /* 원래 폴더가 없었음 */ }
+  await fsp.rename(fresh, dir);
+  await fsp.rm(old, { recursive: true, force: true });
+}
+function afterDataChange() { saveSettingsNow(); applyAutoLaunch(); applyWorkspaces(); applyCapture(); watchBusy(); refreshTray(); }
+ipcMain.handle('pet:export', (_e, local) => withDialog(async () => {
+  if ((await dirSize(imageDir(), okImageName)) + (await dirSize(soundDir(), okSoundName)) > BACKUP_MAX) return { status: 'toobig' };
   const stamp = new Date().toISOString().slice(0, 10);
   const r = await dialog.showSaveDialog({ title: t('backup.saveTitle'), defaultPath: `grimpet-backup-${stamp}.grimpet`, filters: [{ name: t('backup.filter'), extensions: ['grimpet'] }] });
   if (r.canceled || !r.filePath) return { status: 'canceled' };
   try {
     const { pos, ...portable } = settings; // 화면 위치는 컴퓨터마다 달라서 뺀다
-    const data = Backup.pack({ appVersion: app.getVersion(), settings: portable, local, images: readDirFiles(imageDir(), okImageName), sounds: readDirFiles(soundDir(), okSoundName) });
-    fs.writeFileSync(r.filePath, JSON.stringify(data));
+    const data = Backup.pack({ appVersion: app.getVersion(), settings: portable, local, images: await readDirFiles(imageDir(), okImageName), sounds: await readDirFiles(soundDir(), okSoundName) });
+    await fsp.writeFile(r.filePath, JSON.stringify(data));
     return { status: 'ok' };
   } catch (e) { log('export', e); return { status: 'fail' }; }
-});
-ipcMain.handle('pet:import', async () => {
+}, { status: 'canceled' }));
+ipcMain.handle('pet:import', () => withDialog(async () => {
   const r = await dialog.showOpenDialog({ title: t('backup.openTitle'), properties: ['openFile'], filters: [{ name: t('backup.filter'), extensions: ['grimpet', 'json'] }] });
   if (r.canceled || !r.filePaths[0]) return { status: 'canceled' };
   let data;
   try {
-    if (fs.statSync(r.filePaths[0]).size > 400 * 1024 * 1024) return { status: 'fail' };
-    data = Backup.unpack(JSON.parse(fs.readFileSync(r.filePaths[0], 'utf8')));
+    if ((await fsp.stat(r.filePaths[0])).size > BACKUP_MAX * 1.5) return { status: 'notbackup' };
+    data = Backup.unpack(JSON.parse(await fsp.readFile(r.filePaths[0], 'utf8')));
   } catch { data = null; }
-  if (!data) return { status: 'fail' };
+  if (!data) return { status: 'notbackup' };
   const ok = await dialog.showMessageBox({ type: 'question', message: t('gen.importConfirm'), buttons: [t('menu.yes'), t('common.cancel')], defaultId: 0, cancelId: 1 });
   if (ok.response !== 0) return { status: 'canceled' };
   try {
-    wipeDir(imageDir(), okImageName); wipeDir(soundDir(), okSoundName);
-    fs.mkdirSync(imageDir(), { recursive: true }); fs.mkdirSync(soundDir(), { recursive: true });
-    for (const [f, b64] of Object.entries(data.images)) if (okImageName(f)) fs.writeFileSync(path.join(imageDir(), f), Buffer.from(b64, 'base64'));
-    for (const [f, b64] of Object.entries(data.sounds)) if (okSoundName(f)) fs.writeFileSync(path.join(soundDir(), f), Buffer.from(b64, 'base64'));
+    const images = Object.fromEntries(Object.entries(data.images).filter(([f]) => okImageName(f)));
+    const sounds = Object.fromEntries(Object.entries(data.sounds).filter(([f]) => okSoundName(f)));
+    await swapDir(imageDir(), images);
+    await swapDir(soundDir(), sounds);
     settings = cleanSettings({ ...data.settings, pos: settings.pos, onboarded: true });
-    saveSettingsNow(); applyAutoLaunch(); applyWorkspaces(); applyCapture(); watchBusy(); refreshTray();
+    afterDataChange();
     return { status: 'ok', local: data.local };
   } catch (e) { log('import', e); return { status: 'fail' }; }
-});
-ipcMain.handle('pet:reset', async () => {
+}, { status: 'canceled' }));
+ipcMain.handle('pet:reset', () => withDialog(async () => {
   const ok = await dialog.showMessageBox({ type: 'warning', message: t('gen.resetConfirm'), buttons: [t('menu.resetYes'), t('common.cancel')], defaultId: 1, cancelId: 1 });
   if (ok.response !== 0) return false;
-  wipeDir(imageDir(), okImageName); wipeDir(soundDir(), okSoundName);
+  await wipeDir(imageDir(), okImageName); await wipeDir(soundDir(), okSoundName);
   settings = { ...DEFAULTS };
-  saveSettingsNow(); applyAutoLaunch(); applyWorkspaces(); applyCapture(); watchBusy(); refreshTray();
+  afterDataChange();
   return true;
-});
+}, false));
 
 // ---------- 화면과 주고받기 ----------
 ipcMain.handle('pet:init', () => {
@@ -450,11 +501,13 @@ ipcMain.handle('pet:init', () => {
 ipcMain.on('pet:move', (_e, x, y) => {
   if (!win || !Number.isFinite(x) || !Number.isFinite(y)) return;
   const nx = Math.round(x), ny = Math.round(y);
-  win.setPosition(nx, ny, false);
+  win.setBounds({ x: nx, y: ny, width: WIN_W, height: WIN_H }, false); // 배율이 다른 모니터로 넘어가도 창 크기가 변하지 않게
   settings.pos = { x: nx, y: ny };
-  saveSettings();
+  savePosSoon();
 });
-ipcMain.on('pet:click-through', (_e, ignore) => { if (win) win.setIgnoreMouseEvents(!!ignore, { forward: true }); });
+ipcMain.on('pet:click-through', (_e, ignore) => { ignoring = !!ignore; if (win) win.setIgnoreMouseEvents(ignoring, { forward: true }); });
+ipcMain.on('pet:blur', () => { if (win && win.isFocused()) win.blur(); });
+ipcMain.on('pet:reload', () => { if (win) win.webContents.reload(); });
 ipcMain.on('pet:focus', () => { if (win && win.isVisible()) { win.setFocusable(true); win.focus(); } });
 ipcMain.on('pet:set', (_e, key, value) => { setSetting(key, value); });
 ipcMain.on('pet:status', (_e, s) => {
@@ -497,6 +550,16 @@ async function finishSmoke(ready) {
       await win.webContents.executeJavaScript(`window.__gp.move(${home[0]})`);
       await new Promise((r) => setTimeout(r, 300));
       if (Math.abs(report.edges.min) > 12 || Math.abs(report.edges.max) > 12) smokeErrors.push(`edge gap ${JSON.stringify(report.edges)}`);
+      // 창 닫기 단축키를 눌러도 펫이 사라지지 않는지
+      win.close();
+      await new Promise((r) => setTimeout(r, 300));
+      report.survivesClose = !!win && !win.isDestroyed();
+      if (!report.survivesClose) smokeErrors.push('window closed');
+      // 화면 새로 읽기(백업 불러오기·처음으로에서 씀)가 실제로 되는지
+      await win.webContents.executeJavaScript("localStorage.setItem('smokeMark', '1'); window.__smokeOld = true; window.pet.reload(); 0");
+      await new Promise((r) => setTimeout(r, 3500));
+      report.reloads = await win.webContents.executeJavaScript("window.__ready === true && window.__smokeOld !== true && localStorage.getItem('smokeMark') === '1'");
+      if (!report.reloads) smokeErrors.push('reload did not happen');
       shot = (await win.webContents.capturePage()).toPNG();
     }
   } catch (e) { smokeErrors.push(String(e && e.stack ? e.stack : e)); }
@@ -507,12 +570,11 @@ async function finishSmoke(ready) {
   } catch (e) { console.error(e); }
   app.exit(ready && !smokeErrors.length ? 0 : 1);
 }
-ipcMain.on('pet:ready', () => { if (SMOKE) setTimeout(() => finishSmoke(true), 4000); });
+let smokeStarted = false;
+ipcMain.on('pet:ready', () => { if (SMOKE && !smokeStarted) { smokeStarted = true; setTimeout(() => finishSmoke(true), 4000); } });
 
 // ---------- 시작 ----------
 if (SMOKE) app.setPath('userData', path.join(SMOKE, 'userdata'));
-// 그래픽 가속이 막힌 컴퓨터에서도 투명 창이 제대로 보이게
-app.commandLine.appendSwitch('enable-unsafe-swiftshader');
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
@@ -520,6 +582,8 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(() => {
     if (process.platform === 'win32') app.setAppUserModelId('kr.grimpet.app');
     if (process.platform === 'darwin' && app.dock) app.dock.hide();
+    // 기본 메뉴의 단축키(창 닫기, 새로 고침, 확대, 개발자 도구)가 펫 창에 먹히지 않게 한다. 맥은 글자 편집 단축키만 남긴다
+    Menu.setApplicationMenu(process.platform === 'darwin' ? Menu.buildFromTemplate([{ label: 'Edit', submenu: [{ role: 'undo' }, { role: 'redo' }, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }] }]) : null);
     session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
     loadSettings();
     applyAutoLaunch();
@@ -534,7 +598,7 @@ if (!app.requestSingleInstanceLock()) {
       setTimeout(checkForUpdate, 30 * 1000);
       setInterval(checkForUpdate, UPDATE_EVERY_MS);
     }
-    setInterval(checkMeeting, 15 * 1000);
+    setInterval(checkMeeting, 30 * 1000);
     setInterval(checkIdle, 10 * 1000);
     setInterval(refreshTray, 10 * 60 * 1000);
     for (const ev of ['display-metrics-changed', 'display-added', 'display-removed']) screen.on(ev, applyVisibility);
@@ -547,7 +611,7 @@ if (!app.requestSingleInstanceLock()) {
   app.on('before-quit', () => { quitting = true; });
   app.on('will-quit', () => {
     globalShortcut.unregisterAll();
-    if (saveTimer) saveSettingsNow();
+    if (saveTimer || posTimer) saveSettingsNow();
     if (busyProc) { try { busyProc.kill(); } catch { /* 이미 끝남 */ } }
   });
 }

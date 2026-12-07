@@ -27,6 +27,8 @@ test('화면과 코드에서 쓰는 글자 열쇠가 모두 사전에 있다', (
 test('글자 바꿔 넣기와 언어 고르기', () => {
   assert.strictEqual(I.t('ko', 'card.daysLeft', { n: 3 }), '3일 남았어');
   assert.strictEqual(I.t('en', 'card.daysLeft', { n: 3 }), '3 days left');
+  assert.strictEqual(I.t('en', 'card.daysLeft', { n: 1 }), '1 day left');
+  assert.strictEqual(I.t('en', 'pomo.days', { n: 1 }), '1 day');
   assert.strictEqual(I.t('xx', 'common.close'), '닫기');
   assert.strictEqual(I.t('ko', 'no.such.key'), 'no.such.key');
   assert.strictEqual(I.resolveLang(null, 'ko-KR'), 'ko');

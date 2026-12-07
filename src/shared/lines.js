@@ -86,7 +86,8 @@
     let fresh = used ? list.filter((l) => !used.has(l)) : list;
     if (!fresh.length) fresh = list;
     const raw = fresh[Math.floor(rng() * fresh.length) % fresh.length];
-    return { raw, text: fill(raw, { ...vars, call: nameCall(name, lang) }) };
+    const text = fill(raw, { ...vars, call: nameCall(name, lang) });
+    return { raw, text: lang === 'en' && Number(vars.n) === 1 ? text.replace(/\b1 days\b/, '1 day') : text };
   }
 
   // 지금 시간·D-day에 어울리는 말의 종류
