@@ -22,7 +22,7 @@ function fallbackBridge() {
       version: '0.0.0', platform: 'browser', hideKey: 'Ctrl+Shift+Y', smoke: false }),
     set: (k, v) => { settings[k] = v; stateCb({ settings: { ...settings }, lang: settings.lang || 'ko', displays: [{ id: 1, bounds: wa, workArea: wa }], onBattery: false }); },
     onState: (cb) => { stateCb = cb; }, onCommand: noop,
-    ready: noop, moveTo: noop, setClickThrough: noop, focus: noop, status: noop, menu: noop, hide: noop, snooze: noop, open: noop, log: noop,
+    notify: noop, ready: noop, moveTo: noop, setClickThrough: noop, focus: noop, status: noop, menu: noop, hide: noop, snooze: noop, open: noop, log: noop,
     checkUpdate: async () => ({ status: 'latest' }), pickImage: async () => null, saveImage: async () => true, clearImage: async () => true,
     pickSounds: async () => [], loadSound: async () => null, deleteSound: async () => true,
     exportBackup: async () => ({ status: 'ok' }), importBackup: async () => ({ status: 'canceled' }), reset: async () => false,
@@ -267,7 +267,31 @@ function react(action, seconds, category, vars) {
 let plan = P.clampPlan(store.get('pomoPlan', P.DEFAULT_PLAN));
 const timer = { mode: null, plan, clock: P.startTimer(0), lastPhase: null, lastRound: 0, lastTickAt: 0, acc: 0 };
 const pomoState = () => P.timerState(timer.plan, timer.clock, Date.now()); // 진행 중인 회차는 시작할 때의 설정을 따른다
+// 앱을 껐다 켜도 하던 뽀모도로가 사라지지 않게 적어 둔다 (다시 켜면 멈춘 상태로 돌아온다)
+function saveLive() {
+  if (!timer.mode) { store.del('pomoLive'); return; }
+  store.set('pomoLive', { plan: timer.plan, clock: timer.clock, lastTickAt: timer.lastTickAt });
+}
+function restoreLive() {
+  const live = store.get('pomoLive', null);
+  if (!live || !live.clock || !Number.isFinite(live.clock.startedAt) || !Number.isFinite(live.lastTickAt)) return;
+  if (Date.now() - live.lastTickAt > 12 * 3600e3) { store.del('pomoLive'); return; } // 반나절 넘게 지난 건 버린다
+  const p = P.clampPlan(live.plan);
+  const clock = { startedAt: live.clock.startedAt, pausedMs: Number(live.clock.pausedMs) || 0, pausedAt: Number(live.clock.pausedAt) || 0 };
+  const paused = P.pauseTimer(clock, live.lastTickAt);
+  const st = P.timerState(p, paused, Date.now());
+  if (st.phase === 'done') { store.del('pomoLive'); return; }
+  Object.assign(timer, { mode: st.phase, plan: p, clock: paused, lastPhase: st.phase, lastRound: st.round, lastTickAt: Date.now(), acc: 0 });
+  updatePill(); syncStatus();
+}
+// 펫이 숨어 있을 때 뽀모도로가 바뀌면 컴퓨터 알림으로 알려 준다
+function notifyIfHidden(category, vars) {
+  if (settings.visible) return;
+  const p = L.pickLine(lang, category, { name: userName, vars });
+  if (p) bridge.notify(t('pomo.title'), p.text);
+}
 function flushFocus() {
+  if (timer.mode) saveLive();
   if (timer.acc < 1) return;
   focusLog = ST.addFocus(focusLog, now(), timer.acc);
   timer.acc = 0;
@@ -281,13 +305,13 @@ function startPomodoro(p = plan) {
   if (!fireSound('focus')) chime('up');
   closeAll();
   react('study', 30, 'focusStart', { min: plan.focusMin });
-  updatePill(); syncStatus();
+  updatePill(); syncStatus(); saveLive();
 }
 function stopTimer() {
   flushFocus();
   timer.mode = null;
   state.until = 0;
-  updatePill(); syncStatus();
+  updatePill(); syncStatus(); saveLive();
 }
 function stopPomodoro() {
   if (!timer.mode) return;
@@ -306,7 +330,7 @@ function togglePause() {
     timer.clock = P.pauseTimer(timer.clock, Date.now());
     react('idle', 30, 'paused');
   }
-  updatePill(); syncStatus();
+  updatePill(); syncStatus(); saveLive();
   if (isOpen('card')) fillCard();
 }
 function updatePill(st = timer.mode ? pomoState() : null) {
@@ -330,7 +354,7 @@ function tickTimer() {
     timer.clock = P.pauseTimer(timer.clock, timer.lastTickAt);
     timer.lastTickAt = nowMs;
     startAction('idle', 30);
-    updatePill(); syncStatus();
+    updatePill(); syncStatus(); saveLive();
     return;
   }
   const st = pomoState();
@@ -345,13 +369,15 @@ function tickTimer() {
     timer.lastRound = st.round;
     if (st.phase === 'done') {
       timer.mode = null;
-      updatePill(null); syncStatus();
+      updatePill(null); syncStatus(); saveLive();
+      notifyIfHidden('done');
       react('celebrate', 4, 'done');
       return;
     }
     timer.mode = st.phase;
-    if (st.phase === 'break') react('happy', 3, 'breakStart', { round: st.round, min: timer.plan.breakMin });
-    else react('study', 30, 'focusAgain', { round: st.round });
+    if (st.phase === 'break') { notifyIfHidden('breakStart', { round: st.round, min: timer.plan.breakMin }); react('happy', 3, 'breakStart', { round: st.round, min: timer.plan.breakMin }); }
+    else { notifyIfHidden('focusAgain', { round: st.round }); react('study', 30, 'focusAgain', { round: st.round }); }
+    saveLive();
     syncStatus();
   }
   updatePill(st);
@@ -1103,6 +1129,7 @@ $('ob-skip').addEventListener('click', () => { saveName($('ob-name').value); fin
 $('ob-pick').addEventListener('click', async () => {
   const r = await bridge.pickImage();
   bridge.focus();
+  $('ob-pick-error').textContent = r && r.error ? t(r.error) : '';
   if (!r || r.error) return;
   openImgEdit('base', r.dataUrl, 'onboard');
 });
@@ -1187,6 +1214,7 @@ await pet.setImages(images);
 applyLook();
 if (REAL) settle(); else { pos = { x: 0, y: 0 }; }
 syncStatus();
+if (!query.has('pomoRun')) restoreLive();
 kick();
 window.__gp = { move(x) { pos.x = x; moveWindow(); refreshRect(); return { ...petRect }; }, state, timer, pet, get pos() { return pos; }, get prefs() { return prefs; }, get petRect() { return petRect; }, xRange, startPomodoro, openSettings, toggleCard, openOnboard, openImgEdit, say, fillCard };
 

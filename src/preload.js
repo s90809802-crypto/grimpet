@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld('pet', {
   hide: () => ipcRenderer.send('pet:hide'),
   snooze: (minutes) => ipcRenderer.send('pet:snooze', minutes),
   open: (what) => ipcRenderer.send('pet:open', what),
+  notify: (title, body) => ipcRenderer.send('pet:notify', title, body),
   log: (msg) => ipcRenderer.send('pet:log', msg),
   checkUpdate: () => ipcRenderer.invoke('pet:check-update'),
   pickImage: () => ipcRenderer.invoke('pet:pick-image'),

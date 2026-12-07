@@ -1,5 +1,5 @@
 // 그림펫 — 메인 프로세스: 투명 창, 메뉴, 파일 저장, 자동 숨김, 새 버전 확인
-const { app, BrowserWindow, Tray, Menu, ipcMain, screen, nativeImage, net, shell, powerMonitor, globalShortcut, dialog, session } = require('electron');
+const { app, BrowserWindow, Tray, Menu, Notification, ipcMain, screen, nativeImage, net, shell, powerMonitor, globalShortcut, dialog, session } = require('electron');
 const { execFile, spawn } = require('node:child_process');
 const path = require('node:path');
 const fs = require('node:fs');
@@ -471,6 +471,9 @@ ipcMain.on('pet:open', (_e, what) => {
   else if (what === 'logs') { try { fs.mkdirSync(logDir(), { recursive: true }); } catch { /* 무시 */ } shell.openPath(logDir()); }
 });
 ipcMain.handle('pet:check-update', () => checkForUpdate());
+ipcMain.on('pet:notify', (_e, title, body) => {
+  try { if (Notification.isSupported()) new Notification({ title: String(title).slice(0, 60), body: String(body).slice(0, 200) }).show(); } catch (e) { log('notify', e); }
+});
 ipcMain.on('pet:log', (_e, msg) => log('renderer', String(msg).slice(0, 2000)));
 
 // 시험 실행: 화면이 준비되면 사진을 찍고 상태를 적은 뒤 끝낸다 (만들기 서버에서 확인용)
