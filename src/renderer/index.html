@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="ko" data-theme="cream">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' data: blob:;">
+<title>Grim Pet</title>
+<link rel="stylesheet" href="style.css">
+<script src="../shared/geometry.js"></script>
+<script src="../shared/i18n.js"></script>
+<script src="../shared/themes.js"></script>
+<script src="../shared/lines.js"></script>
+<script src="../shared/prefs.js"></script>
+<script src="../shared/stats.js"></script>
+<script src="../shared/pomodoro.js"></script>
+<script src="../shared/sounds.js"></script>
+<script src="../shared/imagecore.js"></script>
+</head>
+<body>
+  <div id="bubble" class="bubble panel hidden" role="status"><span id="bubble-text"></span></div>
+
+  <div id="pill" class="pill panel hidden">
+    <span id="pill-text"></span>
+    <button id="pill-pause" class="pill-btn">⏸</button>
+    <button id="pill-stop" class="pill-btn" data-i18n-aria="pomo.stop">⏹</button>
+  </div>
+
+  <!-- 펫을 누르면 열리는 카드 -->
+  <div id="card" class="card panel hidden" role="dialog" data-i18n-aria="card.aria">
+    <div class="card-top">
+      <span id="card-badge" class="badge"></span>
+      <button id="card-close" class="icon-btn" data-i18n-aria="common.close">×</button>
+    </div>
+    <div id="card-dday-box">
+      <div id="card-dday" class="dday"></div>
+      <div id="card-name" class="name"></div>
+      <div id="card-when" class="when"></div>
+    </div>
+    <div id="card-empty" class="empty">
+      <div id="card-hello" class="hello"></div>
+      <button id="card-add-dday" class="text-btn" data-i18n="card.addDday"></button>
+    </div>
+    <button id="card-cta" class="text-btn primary wide" data-i18n="card.addDrawing"></button>
+    <button id="card-update" class="text-btn primary wide gone"></button>
+    <div class="chips">
+      <button id="card-timer" class="chip"></button>
+      <div id="card-focus" class="chip static"></div>
+    </div>
+    <div id="card-events" class="events"></div>
+    <div class="card-actions">
+      <button id="card-settings" class="text-btn" data-i18n="card.settings"></button>
+      <button id="card-hide" class="text-btn" data-i18n="card.hide1h"></button>
+      <button id="card-mute" class="text-btn"></button>
+    </div>
+  </div>
+
+  <!-- 뽀모도로 빠른 시작 -->
+  <div id="pomo" class="card panel dialog hidden" role="dialog" data-i18n-aria="pomo.title">
+    <div class="sheet-head"><b data-i18n="pomo.title"></b><button id="pomo-close" class="icon-btn" data-i18n-aria="common.close">×</button></div>
+    <div class="stepper"><span data-i18n="pomo.rounds"></span><button data-pkey="rounds" data-step="-1">−</button><b id="q-rounds"></b><em data-i18n="pomo.times"></em><button data-pkey="rounds" data-step="1">+</button></div>
+    <div class="stepper"><span data-i18n="pomo.focus"></span><button data-pkey="focusMin" data-step="-1">−</button><b id="q-focusMin"></b><em data-i18n="pomo.min"></em><button data-pkey="focusMin" data-step="1">+</button></div>
+    <div class="stepper"><span data-i18n="pomo.break"></span><button data-pkey="breakMin" data-step="-1">−</button><b id="q-breakMin"></b><em data-i18n="pomo.min"></em><button data-pkey="breakMin" data-step="1">+</button></div>
+    <div id="q-total" class="sub"></div>
+    <button id="pomo-start" class="text-btn primary wide" data-i18n="pomo.start"></button>
+  </div>
+
+  <!-- 그림 넣기: 미리 보기와 다듬기 -->
+  <div id="imgedit" class="card panel dialog hidden" role="dialog" data-i18n-aria="img.title">
+    <div class="sheet-head"><b id="imgedit-title"></b><button id="imgedit-close" class="icon-btn" data-i18n-aria="common.close">×</button></div>
+    <div class="preview-wrap"><div id="imgedit-preview" class="preview"></div></div>
+    <div id="imgedit-error" class="error"></div>
+    <div class="label" data-i18n="img.bg"></div>
+    <div class="seg" id="ie-bg">
+      <button data-v="auto" data-i18n="img.bgAuto"></button>
+      <button data-v="keep" data-i18n="img.bgKeep"></button>
+    </div>
+    <div class="range-row" id="ie-tol-row"><span data-i18n="img.strength"></span><input id="ie-tol" type="range" min="10" max="110" step="5"></div>
+    <div class="label" data-i18n="img.outline"></div>
+    <div class="seg" id="ie-outline">
+      <button data-v="0" data-i18n="img.outlineNone"></button>
+      <button data-v="6" data-i18n="img.outlineThin"></button>
+      <button data-v="12" data-i18n="img.outlineThick"></button>
+    </div>
+    <div class="row-btns">
+      <button id="imgedit-cancel" class="text-btn" data-i18n="common.cancel"></button>
+      <button id="imgedit-save" class="text-btn primary" data-i18n="img.use"></button>
+    </div>
+  </div>
+
+  <!-- 첫 실행 안내 -->
+  <div id="onboard" class="card panel dialog hidden" role="dialog" data-i18n-aria="ob.aria">
+    <div class="dots"><i></i><i></i><i></i><i></i></div>
+    <section class="ob" data-step="0">
+      <div class="ob-title" data-i18n="ob.hi"></div>
+      <div class="sub" data-i18n="ob.hiSub"></div>
+      <div class="seg" id="ob-lang"><button data-v="ko">한국어</button><button data-v="en">English</button></div>
+      <div class="label" data-i18n="ob.nameLabel"></div>
+      <input id="ob-name" class="field" maxlength="10" data-i18n-ph="ob.namePh">
+    </section>
+    <section class="ob" data-step="1">
+      <div class="ob-title" data-i18n="ob.draw"></div>
+      <div class="sub" data-i18n="ob.drawSub"></div>
+      <div id="ob-thumb" class="ob-thumb"></div>
+      <button id="ob-pick" class="text-btn primary wide" data-i18n="ob.pick"></button>
+      <div class="sub small" data-i18n="ob.drawTip"></div>
+    </section>
+    <section class="ob" data-step="2">
+      <div class="ob-title" data-i18n="ob.dday"></div>
+      <div class="sub" data-i18n="ob.ddaySub"></div>
+      <div class="add-row"><input id="ob-dday-name" class="field" maxlength="24" data-i18n-ph="dday.namePh"><input id="ob-dday-date" class="field" type="date"></div>
+      <div id="ob-dday-error" class="error"></div>
+    </section>
+    <section class="ob" data-step="3">
+      <div class="ob-title" data-i18n="ob.tips"></div>
+      <ul class="tips">
+        <li data-i18n="ob.tip1"></li>
+        <li data-i18n="ob.tip2"></li>
+        <li data-i18n="ob.tip3"></li>
+        <li id="ob-tip4"></li>
+      </ul>
+      <label class="switch-row"><span data-i18n="gen.autoLaunch"></span><input id="ob-autolaunch" type="checkbox" checked><i></i></label>
+      <div class="sub small" data-i18n="ob.privacy"></div>
+    </section>
+    <div class="row-btns">
+      <button id="ob-skip" class="text-btn ghost" data-i18n="ob.skip"></button>
+      <button id="ob-back" class="text-btn" data-i18n="ob.back"></button>
+      <button id="ob-next" class="text-btn primary"></button>
+    </div>
+  </div>
+
+  <!-- 설정 -->
+  <div id="settings" class="card panel sheet hidden" role="dialog" data-i18n-aria="set.title">
+    <div class="sheet-head"><b data-i18n="set.title"></b><button id="settings-close" class="icon-btn" data-i18n-aria="common.close">×</button></div>
+    <div class="tabs" role="tablist">
+      <button class="tab" data-tab="character" role="tab" data-i18n="tab.character"></button>
+      <button class="tab" data-tab="dday" role="tab" data-i18n="tab.dday"></button>
+      <button class="tab" data-tab="bubble" role="tab" data-i18n="tab.bubble"></button>
+      <button class="tab" data-tab="pomo" role="tab" data-i18n="tab.pomo"></button>
+      <button class="tab" data-tab="sound" role="tab" data-i18n="tab.sound"></button>
+      <button class="tab" data-tab="general" role="tab" data-i18n="tab.general"></button>
+    </div>
+
+    <section class="pane" data-pane="character">
+      <div class="label"><span data-i18n="ch.drawings"></span> <small data-i18n="ch.drawingsHint"></small></div>
+      <div id="img-slots" class="slots"></div>
+      <div id="img-error" class="error"></div>
+      <div class="sub small" data-i18n="ch.rights"></div>
+      <button id="img-reset" class="text-btn wide" data-i18n="ch.reset"></button>
+      <div class="label" data-i18n="ch.size"></div>
+      <div class="seg" id="c-size">
+        <button data-v="xs" data-i18n="ch.sizeXs"></button><button data-v="small" data-i18n="ch.sizeS"></button><button data-v="medium" data-i18n="ch.sizeM"></button><button data-v="large" data-i18n="ch.sizeL"></button>
+      </div>
+      <div class="label" data-i18n="ch.opacity"></div>
+      <div class="seg" id="c-opacity"><button data-v="1">100%</button><button data-v="0.8">80%</button><button data-v="0.6">60%</button></div>
+      <div class="label"><span data-i18n="ch.facing"></span> <small data-i18n="ch.facingHint"></small></div>
+      <div class="seg" id="c-face"><button data-v="left" data-i18n="ch.faceLeft"></button><button data-v="front" data-i18n="ch.faceFront"></button><button data-v="right" data-i18n="ch.faceRight"></button></div>
+      <label class="switch-row"><span><span data-i18n="ch.stay"></span> <small data-i18n="ch.stayHint"></small></span><input id="c-stay" type="checkbox"><i></i></label>
+      <div class="label" data-i18n="ch.name"></div>
+      <div class="add-row"><input id="c-name" class="field" maxlength="10" data-i18n-ph="ob.namePh"><button id="c-name-save" class="text-btn" data-i18n="common.save"></button></div>
+    </section>
+
+    <section class="pane" data-pane="dday">
+      <div class="label" data-i18n="dday.main"></div>
+      <div id="dday-list" class="list"></div>
+      <div class="label" data-i18n="dday.add"></div>
+      <div class="add-row"><input id="dday-name" class="field" maxlength="24" data-i18n-ph="dday.namePh"><input id="dday-date" class="field" type="date"></div>
+      <div id="dday-error" class="error"></div>
+      <button id="dday-add" class="text-btn primary wide" data-i18n="dday.addBtn"></button>
+    </section>
+
+    <section class="pane" data-pane="bubble">
+      <label class="switch-row"><span data-i18n="bb.on"></span><input id="b-on" type="checkbox"><i></i></label>
+      <div class="label" data-i18n="bb.freq"></div>
+      <div class="seg" id="b-freq">
+        <button data-v="often"><span data-i18n="bb.often"></span><small data-i18n="bb.oftenSub"></small></button>
+        <button data-v="normal"><span data-i18n="bb.normal"></span><small data-i18n="bb.normalSub"></small></button>
+        <button data-v="rare"><span data-i18n="bb.rare"></span><small data-i18n="bb.rareSub"></small></button>
+      </div>
+      <div class="label" data-i18n="bb.dur"></div>
+      <div class="seg" id="b-dur"><button data-v="4000" data-i18n="bb.short"></button><button data-v="6000" data-i18n="bb.mid"></button><button data-v="10000" data-i18n="bb.long"></button></div>
+      <label class="switch-row"><span><span data-i18n="bb.quiet"></span> <small id="q-desc"></small></span><input id="q-on" type="checkbox"><i></i></label>
+      <div class="add-row q-row"><select id="q-from" class="field"></select><span data-i18n="bb.from"></span><select id="q-to" class="field"></select><span data-i18n="bb.to"></span></div>
+      <div class="label"><span data-i18n="bb.mine"></span> <small data-i18n="bb.mineHint"></small></div>
+      <div id="my-lines" class="list"></div>
+      <div class="add-row"><input id="line-input" class="field" maxlength="60" data-i18n-ph="bb.linePh"><button id="line-add" class="text-btn" data-i18n="common.add"></button></div>
+      <label class="switch-row"><span data-i18n="bb.ownOnly"></span><input id="b-own" type="checkbox"><i></i></label>
+      <button id="b-preview" class="text-btn wide" data-i18n="bb.preview"></button>
+    </section>
+
+    <section class="pane" data-pane="pomo">
+      <div class="stepper"><span data-i18n="pomo.rounds"></span><button data-skey="rounds" data-step="-1">−</button><b id="s-rounds"></b><em data-i18n="pomo.times"></em><button data-skey="rounds" data-step="1">+</button></div>
+      <div class="stepper"><span data-i18n="pomo.focus"></span><button data-skey="focusMin" data-step="-1">−</button><b id="s-focusMin"></b><em data-i18n="pomo.min"></em><button data-skey="focusMin" data-step="1">+</button></div>
+      <div class="stepper"><span data-i18n="pomo.break"></span><button data-skey="breakMin" data-step="-1">−</button><b id="s-breakMin"></b><em data-i18n="pomo.min"></em><button data-skey="breakMin" data-step="1">+</button></div>
+      <div id="s-total" class="sub"></div>
+      <label class="switch-row"><span data-i18n="pomo.chime"></span><input id="p-chime" type="checkbox"><i></i></label>
+      <button id="p-start" class="text-btn primary wide"></button>
+      <div class="label" data-i18n="pomo.record"></div>
+      <div id="p-stats" class="stats"></div>
+    </section>
+
+    <section class="pane" data-pane="sound">
+      <label class="switch-row"><span data-i18n="snd.on"></span><input id="snd-on" type="checkbox"><i></i></label>
+      <div class="range-row"><span data-i18n="snd.vol"></span><input id="snd-vol" type="range" min="0" max="1" step="0.05"></div>
+      <label class="switch-row"><span data-i18n="snd.quiet"></span><input id="snd-quiet" type="checkbox"><i></i></label>
+      <label class="switch-row"><span data-i18n="snd.focus"></span><input id="snd-focus" type="checkbox"><i></i></label>
+      <div class="label"><span data-i18n="snd.mine"></span> <small data-i18n="snd.mineHint"></small></div>
+      <div id="snd-list" class="snd-list"></div>
+      <div id="snd-error" class="error"></div>
+      <button id="snd-add" class="text-btn primary wide" data-i18n="snd.add"></button>
+      <div class="sub small left" data-i18n="snd.tip"></div>
+    </section>
+
+    <section class="pane" data-pane="general">
+      <div class="label" data-i18n="gen.theme"></div>
+      <div class="themes" id="g-theme">
+        <button data-v="cream"><i class="sw sw-cream"></i><span data-i18n="gen.cream"></span></button>
+        <button data-v="pastel"><i class="sw sw-pastel"></i><span data-i18n="gen.pastel"></span></button>
+        <button data-v="mono"><i class="sw sw-mono"></i><span data-i18n="gen.mono"></span></button>
+        <button data-v="night"><i class="sw sw-night"></i><span data-i18n="gen.night"></span></button>
+      </div>
+      <div class="label" data-i18n="gen.font"></div>
+      <div class="seg" id="g-font"><button data-v="0.9" data-i18n="gen.fontS"></button><button data-v="1" data-i18n="gen.fontM"></button><button data-v="1.15" data-i18n="gen.fontL"></button><button data-v="1.3" data-i18n="gen.fontXl"></button></div>
+      <div class="label" data-i18n="gen.lang"></div>
+      <div class="seg" id="g-lang"><button data-v="ko">한국어</button><button data-v="en">English</button></div>
+      <div class="label" data-i18n="gen.auto"></div>
+      <label class="switch-row"><span data-i18n="gen.autoLaunch"></span><input id="g-autolaunch" type="checkbox"><i></i></label>
+      <label class="switch-row"><span><span data-i18n="gen.hideBusy"></span> <small data-i18n="gen.hideBusyHint"></small></span><input id="g-busy" type="checkbox"><i></i></label>
+      <label class="switch-row"><span data-i18n="gen.hideMeet"></span><input id="g-meet" type="checkbox"><i></i></label>
+      <label class="switch-row"><span><span data-i18n="gen.noCapture"></span> <small data-i18n="gen.noCaptureHint"></small></span><input id="g-capture" type="checkbox"><i></i></label>
+      <div id="g-shortcut" class="sub small left"></div>
+      <div class="label" data-i18n="gen.backup"></div>
+      <div class="row-btns even"><button id="g-export" class="text-btn" data-i18n="gen.export"></button><button id="g-import" class="text-btn" data-i18n="gen.import"></button></div>
+      <div id="g-backup-msg" class="sub small left"></div>
+      <div class="label" data-i18n="gen.about"></div>
+      <div id="g-version" class="sub small left"></div>
+      <div class="sub small left" data-i18n="gen.privacy"></div>
+      <div class="row-btns even"><button id="g-update" class="text-btn" data-i18n="gen.checkUpdate"></button><button id="g-help" class="text-btn" data-i18n="gen.help"></button></div>
+      <div class="row-btns even"><button id="g-logs" class="text-btn" data-i18n="gen.logs"></button><button id="g-guide" class="text-btn" data-i18n="gen.guide"></button></div>
+      <button id="g-reset" class="text-btn ghost wide danger" data-i18n="gen.reset"></button>
+    </section>
+  </div>
+
+  <div id="hearts" class="hearts"></div>
+  <div id="zzz" class="zzz hidden">z<span>z</span><span>Z</span></div>
+  <div id="petbox" class="pet"></div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

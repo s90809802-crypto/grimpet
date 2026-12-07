@@ -1,0 +1,43 @@
+{
+  "name": "grim-pet",
+  "productName": "Grim Pet",
+  "version": "0.9.0",
+  "description": "내 그림이 바탕화면을 돌아다니는 펫이 되는 앱, 그림펫",
+  "main": "src/main/main.js",
+  "author": "Grim Pet",
+  "license": "MIT",
+  "homepage": "https://github.com/s90809802-crypto/grimpet",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/*.test.js",
+    "dist:mac": "electron-builder --mac --universal",
+    "dist:win": "electron-builder --win --x64"
+  },
+  "build": {
+    "appId": "kr.grimpet.app",
+    "productName": "Grim Pet",
+    "artifactName": "GrimPet-${version}-${os}.${ext}",
+    "files": ["src/**", "build/tray*.png", "build/icon.png", "package.json"],
+    "mac": {
+      "target": [{ "target": "dmg", "arch": ["universal"] }],
+      "icon": "build/icon.png",
+      "category": "public.app-category.lifestyle",
+      "identity": null,
+      "extendInfo": { "LSUIElement": true, "CFBundleDisplayName": "그림펫" }
+    },
+    "dmg": { "title": "Grim Pet" },
+    "win": {
+      "target": [{ "target": "nsis", "arch": ["x64"] }, { "target": "portable", "arch": ["x64"] }],
+      "icon": "build/icon.png"
+    },
+    "nsis": { "oneClick": true, "perMachine": false, "createDesktopShortcut": true, "shortcutName": "그림펫", "artifactName": "GrimPet-${version}-windows-setup.${ext}" },
+    "portable": { "artifactName": "GrimPet-${version}-windows-portable.${ext}" },
+    "publish": null,
+    "afterPack": "scripts/adhoc-sign.js",
+    "afterSign": "scripts/adhoc-sign.js"
+  },
+  "devDependencies": {
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0"
+  }
+}

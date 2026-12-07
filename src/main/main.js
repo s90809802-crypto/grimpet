@@ -1,0 +1,550 @@
+// 그림펫 — 메인 프로세스: 투명 창, 메뉴, 파일 저장, 자동 숨김, 새 버전 확인
+const { app, BrowserWindow, Tray, Menu, ipcMain, screen, nativeImage, net, shell, powerMonitor, globalShortcut, dialog, session } = require('electron');
+const { execFile, spawn } = require('node:child_process');
+const path = require('node:path');
+const fs = require('node:fs');
+const I18n = require('../shared/i18n.js');
+const G = require('../shared/geometry.js');
+const { isNewerVersion } = require('../shared/remote.js');
+const Backup = require('../shared/backup.js');
+
+const REPO = 's90809802-crypto/grimpet';
+const RELEASES_API = `https://api.github.com/repos/${REPO}/releases/latest`;
+const DOWNLOAD_PAGE = `https://github.com/${REPO}/releases/latest`;
+const HELP_PAGE = `https://github.com/${REPO}#readme`;
+const UPDATE_EVERY_MS = 12 * 60 * 60 * 1000;
+
+const WIN_W = 660;
+const WIN_H = 600;
+const ROOT = path.join(__dirname, '..', '..');
+const HIDE_KEY = 'CommandOrControl+Shift+Y';
+const SMOKE = process.env.GRIMPET_SMOKE || '';
+const IMAGE_STATES = ['base', 'walk1', 'walk2', 'study', 'sleep', 'happy'];
+const SIZES = ['xs', 'small', 'medium', 'large'];
+const THEMES = ['cream', 'pastel', 'mono', 'night'];
+
+// 설정 (settings.json). 모르는 값은 버리고 기본값을 쓴다
+const DEFAULTS = {
+  v: 1, visible: true, bubbles: true, autoLaunch: true, size: 'small', opacity: 1,
+  hideMeet: true, hideBusy: true, noCapture: false, lang: null, theme: 'cream', font: 1,
+  onboarded: false, pos: null,
+};
+const VALID = {
+  visible: (v) => typeof v === 'boolean',
+  bubbles: (v) => typeof v === 'boolean',
+  autoLaunch: (v) => typeof v === 'boolean',
+  size: (v) => SIZES.includes(v),
+  opacity: (v) => [1, 0.8, 0.6].includes(v),
+  hideMeet: (v) => typeof v === 'boolean',
+  hideBusy: (v) => typeof v === 'boolean',
+  noCapture: (v) => typeof v === 'boolean',
+  lang: (v) => v === null || I18n.LANGS.includes(v),
+  theme: (v) => THEMES.includes(v),
+  font: (v) => [0.9, 1, 1.15, 1.3].includes(v),
+  onboarded: (v) => typeof v === 'boolean',
+  pos: (v) => v === null || (v && Number.isFinite(v.x) && Number.isFinite(v.y)),
+};
+function cleanSettings(raw) {
+  const out = { ...DEFAULTS };
+  if (raw && typeof raw === 'object') for (const k of Object.keys(VALID)) if (k in raw && VALID[k](raw[k])) out[k] = raw[k];
+  return out;
+}
+
+let win = null;
+let tray = null;
+let settings = { ...DEFAULTS };
+let update = null;      // { version }
+let inMeeting = false;
+let busy = false;       // 전체 화면·발표 중 (윈도우)
+let snoozeUntil = 0;
+let hideKeyOk = false;
+let status = { dday: null, pomo: 'idle', hasImage: false, stay: false }; // 화면이 알려 주는 상태 (메뉴 글자용)
+let quitting = false;
+
+const userDir = () => app.getPath('userData');
+const settingsPath = () => path.join(userDir(), 'settings.json');
+const imageDir = () => path.join(userDir(), 'images');
+const soundDir = () => path.join(userDir(), 'sounds');
+const logDir = () => path.join(userDir(), 'logs');
+const lang = () => I18n.resolveLang(settings.lang, app.getLocale());
+const t = (key, vars) => I18n.t(lang(), key, vars);
+
+// ---------- 오류 기록 (이 컴퓨터에만) ----------
+function log(...parts) {
+  try {
+    fs.mkdirSync(logDir(), { recursive: true });
+    const file = path.join(logDir(), 'grimpet.log');
+    try { if (fs.statSync(file).size > 512 * 1024) fs.renameSync(file, path.join(logDir(), 'grimpet.old.log')); } catch { /* 첫 기록 */ }
+    fs.appendFileSync(file, `${new Date().toISOString()} ${parts.map((p) => (p instanceof Error ? p.stack : String(p))).join(' ')}\n`);
+  } catch { /* 기록 실패는 무시 */ }
+}
+process.on('uncaughtException', (e) => log('uncaughtException', e));
+process.on('unhandledRejection', (e) => log('unhandledRejection', e));
+
+// ---------- 설정 읽고 쓰기 ----------
+function loadSettings() {
+  try { settings = cleanSettings(JSON.parse(fs.readFileSync(settingsPath(), 'utf8'))); } catch { settings = { ...DEFAULTS }; }
+}
+let saveTimer = null;
+function saveSettingsNow() {
+  clearTimeout(saveTimer); saveTimer = null;
+  try {
+    fs.mkdirSync(userDir(), { recursive: true });
+    const tmp = `${settingsPath()}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(settings, null, 2));
+    fs.renameSync(tmp, settingsPath()); // 쓰다가 꺼져도 파일이 깨지지 않게
+  } catch (e) { log('settings save failed', e); }
+}
+function saveSettings() { if (!saveTimer) saveTimer = setTimeout(saveSettingsNow, 400); }
+
+function applyAutoLaunch() {
+  if (!app.isPackaged) return;
+  const opts = { openAtLogin: settings.autoLaunch && settings.onboarded };
+  if (process.env.PORTABLE_EXECUTABLE_FILE) opts.path = process.env.PORTABLE_EXECUTABLE_FILE; // 설치 없이 쓰는 윈도우 파일
+  try { app.setLoginItemSettings(opts); } catch (e) { log('autoLaunch', e); }
+}
+
+// ---------- 화면(모니터) ----------
+function displays() {
+  return screen.getAllDisplays().map((d) => ({ id: d.id, bounds: d.bounds, workArea: d.workArea }));
+}
+function defaultPosition() {
+  const wa = screen.getPrimaryDisplay().workArea;
+  return { x: Math.round(wa.x + wa.width * 0.72 - WIN_W / 2), y: G.floorY(wa, WIN_H) };
+}
+function startPosition() {
+  const p = settings.pos;
+  if (p) {
+    const all = displays();
+    const cx = p.x + WIN_W / 2;
+    const on = all.find((d) => cx >= d.bounds.x && cx < d.bounds.x + d.bounds.width && p.y + WIN_H > d.bounds.y && p.y < d.bounds.y + d.bounds.height);
+    if (on) return { x: Math.round(p.x), y: Math.round(p.y) };
+  }
+  return defaultPosition();
+}
+
+// ---------- 창 ----------
+function createWindow() {
+  const p = startPosition();
+  win = new BrowserWindow({
+    width: WIN_W, height: WIN_H, x: p.x, y: p.y,
+    transparent: true, frame: false, resizable: false, movable: false,
+    minimizable: false, maximizable: false, fullscreenable: false,
+    skipTaskbar: true, hasShadow: false, alwaysOnTop: true, show: false,
+    backgroundColor: '#00000000', acceptFirstMouse: true, enableLargerThanScreen: true,
+    title: t('app.name'),
+    webPreferences: {
+      preload: path.join(__dirname, '..', 'preload.js'),
+      contextIsolation: true, nodeIntegration: false, sandbox: true,
+      backgroundThrottling: false, spellcheck: false,
+    },
+  });
+  win.setAlwaysOnTop(true, 'floating');
+  applyWorkspaces();
+  applyCapture();
+  win.setIgnoreMouseEvents(true, { forward: true });
+  win.webContents.on('will-navigate', (e) => e.preventDefault());
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('render-process-gone', (_e, d) => { log('renderer gone', d.reason); if (!quitting && d.reason !== 'clean-exit') setTimeout(() => { if (win) win.reload(); }, 1000); });
+  win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
+  win.once('ready-to-show', applyVisibility);
+  win.on('closed', () => { win = null; });
+}
+function applyWorkspaces() {
+  if (!win || process.platform !== 'darwin') return;
+  try { win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: !settings.hideBusy, skipTransformProcessType: true }); } catch (e) { log('workspaces', e); }
+}
+function applyCapture() {
+  if (!win) return;
+  try { win.setContentProtection(!!settings.noCapture && !SMOKE); } catch (e) { log('capture', e); }
+}
+
+function shouldShow() {
+  return settings.visible && !(settings.hideMeet && inMeeting) && !(settings.hideBusy && busy) && Date.now() >= snoozeUntil;
+}
+function stateFor() {
+  return { settings: { ...settings, visible: shouldShow() }, lang: lang(), displays: displays(), onBattery: safeOnBattery() };
+}
+function safeOnBattery() { try { return powerMonitor.isOnBatteryPower(); } catch { return false; } }
+function applyVisibility() {
+  if (!win) return;
+  const show = shouldShow();
+  if (show && !win.isVisible()) win.showInactive();
+  if (!show && win.isVisible()) win.hide();
+  win.webContents.send('pet:state', stateFor());
+}
+function setVisible(v) {
+  settings.visible = v;
+  if (v) snoozeUntil = 0;
+  saveSettings(); applyVisibility(); refreshTray();
+}
+let snoozeTimer = null;
+function snooze(minutes) {
+  snoozeUntil = minutes > 0 ? Date.now() + minutes * 60e3 : 0;
+  clearTimeout(snoozeTimer);
+  if (minutes > 0) snoozeTimer = setTimeout(() => { applyVisibility(); refreshTray(); }, minutes * 60e3 + 500);
+  applyVisibility(); refreshTray();
+}
+function command(name, arg) {
+  if (!settings.visible || Date.now() < snoozeUntil) { settings.visible = true; snoozeUntil = 0; saveSettings(); applyVisibility(); refreshTray(); }
+  if (win) win.webContents.send('pet:command', name, arg);
+}
+
+function setSetting(key, value) {
+  if (!(key in VALID) || !VALID[key](value)) return false;
+  settings[key] = value;
+  saveSettings();
+  if (key === 'autoLaunch' || key === 'onboarded') applyAutoLaunch();
+  if (key === 'hideBusy') { applyWorkspaces(); watchBusy(); }
+  if (key === 'noCapture') applyCapture();
+  if (key === 'lang' && win) win.setTitle(t('app.name'));
+  applyVisibility(); refreshTray();
+  return true;
+}
+
+// ---------- 메뉴 (화면 위 아이콘·펫 오른쪽 클릭) ----------
+function trayIcon() {
+  if (process.platform === 'darwin') {
+    const img = nativeImage.createFromPath(path.join(ROOT, 'build', 'trayTemplate.png'));
+    img.setTemplateImage(true);
+    return img;
+  }
+  return nativeImage.createFromPath(path.join(ROOT, 'build', 'tray.png'));
+}
+function buildMenu() {
+  const pomo = status.pomo === 'idle'
+    ? [{ label: t('menu.pomoStart'), click: () => command('pomo-start') }]
+    : [{ label: t(status.pomo === 'paused' ? 'menu.pomoResume' : 'menu.pomoPause'), click: () => command('pomo-toggle') },
+       { label: t('menu.pomoStop'), click: () => command('pomo-stop') }];
+  const snoozing = Date.now() < snoozeUntil;
+  return Menu.buildFromTemplate([
+    { label: status.dday || t('menu.noDday'), enabled: !status.dday, click: () => command('open-settings', 'dday') },
+    ...(update ? [{ label: t('menu.update', { v: update.version }), click: openDownloadPage }] : []),
+    { type: 'separator' },
+    ...(status.hasImage ? [] : [{ label: t('menu.addDrawing'), click: () => command('open-settings', 'character') }]),
+    ...pomo,
+    { label: t('menu.settings'), click: () => command('open-settings') },
+    { type: 'separator' },
+    { label: t(settings.visible ? 'menu.hide' : 'menu.show'), accelerator: hideKeyOk ? HIDE_KEY : undefined, click: () => setVisible(!settings.visible) },
+    { label: t(snoozing ? 'menu.snoozing' : 'menu.snooze'), click: () => snooze(snoozing ? 0 : 60) },
+    { label: t('menu.bubbles'), type: 'checkbox', checked: settings.bubbles, click: (i) => setSetting('bubbles', i.checked) },
+    { label: t('menu.stay'), type: 'checkbox', checked: !!status.stay, click: () => command('toggle-stay') },
+    { label: t('menu.size'), submenu: [['xs', 'ch.sizeXs'], ['small', 'ch.sizeS'], ['medium', 'ch.sizeM'], ['large', 'ch.sizeL']].map(([k, key]) => ({
+      label: t(key), type: 'radio', checked: settings.size === k, click: () => setSetting('size', k),
+    })) },
+    { label: t('menu.home'), click: bringHome },
+    { type: 'separator' },
+    { label: t('menu.quit'), click: () => app.quit() },
+  ]);
+}
+function refreshTray() {
+  if (!tray) return;
+  tray.setContextMenu(buildMenu());
+  tray.setToolTip(status.dday ? `${t('app.name')} · ${status.dday}` : t('app.name'));
+}
+function createTray() {
+  try {
+    tray = new Tray(trayIcon());
+    refreshTray();
+    if (process.platform !== 'darwin') tray.on('click', () => setVisible(!shouldShow()));
+  } catch (e) { log('tray', e); }
+}
+function bringHome() {
+  const p = defaultPosition();
+  if (win) win.setPosition(p.x, p.y, false);
+  settings.pos = p; saveSettings();
+  command('home', p);
+}
+
+// ---------- 자동 숨김: 줌 회의, 전체 화면·발표(윈도우), 자리 비움 ----------
+function checkMeeting() {
+  if (!settings.hideMeet) { if (inMeeting) { inMeeting = false; applyVisibility(); } return; }
+  const done = (running) => { if (running !== inMeeting) { inMeeting = running; applyVisibility(); } };
+  if (process.platform === 'darwin') execFile('/bin/ps', ['-axco', 'comm'], (err, out) => done(!err && /\bCptHost\b/.test(out)));
+  else if (process.platform === 'win32') execFile('tasklist', ['/FI', 'IMAGENAME eq CptHost.exe', '/NH'], { windowsHide: true }, (err, out) => done(!err && /CptHost\.exe/i.test(out)));
+}
+// 윈도우: "지금 알림을 띄워도 되는지" 묻는 시스템 기능으로 전체 화면·발표 상태를 안다 (맥은 창 설정으로 처리)
+let busyProc = null;
+let busyRaw = null; // 시험 기록용
+function watchBusy() {
+  if (process.platform !== 'win32') return;
+  if (!settings.hideBusy) {
+    if (busyProc) { try { busyProc.kill(); } catch { /* 이미 끝남 */ } busyProc = null; }
+    if (busy) { busy = false; applyVisibility(); }
+    return;
+  }
+  if (busyProc) return;
+  const script = [
+    '$sig = \'[DllImport("shell32.dll")] public static extern int SHQueryUserNotificationState(out int s);\'',
+    '$q = Add-Type -MemberDefinition $sig -Name Quns -Namespace GrimPet -PassThru',
+    'while ($true) { $s = 0; [void]$q::SHQueryUserNotificationState([ref]$s); [Console]::Out.WriteLine($s); Start-Sleep -Seconds 4 }',
+  ].join('; ');
+  try {
+    busyProc = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+    busyProc.stdout.on('data', (buf) => {
+      const last = String(buf).trim().split(/\s+/).pop();
+      busyRaw = last;
+      const now = !SMOKE && ['2', '3', '4'].includes(last); // 전체 화면 앱, 전체 화면 게임, 발표 모드
+      if (now !== busy) { busy = now; applyVisibility(); }
+    });
+    busyProc.on('error', (e) => { log('busy watcher', e); busyProc = null; });
+    busyProc.on('exit', () => { busyProc = null; });
+  } catch (e) { log('busy watcher', e); busyProc = null; }
+}
+let away = false;
+function checkIdle() {
+  let idle = 0;
+  try { idle = powerMonitor.getSystemIdleTime(); } catch { return; }
+  const nowAway = idle >= 300;
+  if (nowAway !== away) { away = nowAway; if (win) win.webContents.send('pet:command', 'away', away); }
+}
+
+// ---------- 새 버전 확인 (인터넷을 쓰는 유일한 곳) ----------
+async function checkForUpdate() {
+  try {
+    const res = await net.fetch(RELEASES_API, { headers: { 'User-Agent': 'grimpet', Accept: 'application/vnd.github+json' } });
+    if (!res.ok) return { status: 'fail' };
+    const rel = await res.json();
+    if (isNewerVersion(rel.tag_name, app.getVersion())) {
+      update = { version: String(rel.tag_name).replace(/^v/i, '') };
+      if (win) win.webContents.send('pet:command', 'update', update);
+      refreshTray();
+      return { status: 'found', version: update.version };
+    }
+    return { status: 'latest' };
+  } catch { return { status: 'fail' }; }
+}
+function openDownloadPage() { shell.openExternal(DOWNLOAD_PAGE); }
+
+// ---------- 그림 ----------
+function loadImages() {
+  const out = {};
+  for (const k of IMAGE_STATES) {
+    try { out[k] = `data:image/png;base64,${fs.readFileSync(path.join(imageDir(), `${k}.png`)).toString('base64')}`; } catch { /* 없음 */ }
+  }
+  return out;
+}
+ipcMain.handle('pet:pick-image', async () => {
+  const r = await dialog.showOpenDialog({ title: t('img.pickTitle'), properties: ['openFile'], filters: [{ name: t('img.filter'), extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'heic', 'heif'] }] });
+  if (r.canceled || !r.filePaths[0]) return null;
+  const file = r.filePaths[0];
+  try {
+    const ext = path.extname(file).slice(1).toLowerCase();
+    if (fs.statSync(file).size > 25 * 1024 * 1024) return { error: 'img.errBig' };
+    if (ext === 'heic' || ext === 'heif') {
+      const img = nativeImage.createFromPath(file);
+      if (img.isEmpty()) return { error: 'img.errOpen' };
+      return { dataUrl: img.toDataURL() };
+    }
+    const mime = { jpg: 'jpeg', jpeg: 'jpeg', png: 'png', webp: 'webp', gif: 'gif', bmp: 'bmp' }[ext];
+    if (!mime) return { error: 'img.errOpen' };
+    return { dataUrl: `data:image/${mime};base64,${fs.readFileSync(file).toString('base64')}` };
+  } catch (e) { log('pick-image', e); return { error: 'img.errOpen' }; }
+});
+ipcMain.handle('pet:save-image', (_e, state, dataUrl) => {
+  if (!IMAGE_STATES.includes(state) || typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/png;base64,') || dataUrl.length > 12e6) return false;
+  try {
+    fs.mkdirSync(imageDir(), { recursive: true });
+    fs.writeFileSync(path.join(imageDir(), `${state}.png`), Buffer.from(dataUrl.split(',')[1], 'base64'));
+    return true;
+  } catch (e) { log('save-image', e); return false; }
+});
+ipcMain.handle('pet:clear-image', (_e, state) => {
+  const list = state === 'all' ? IMAGE_STATES : IMAGE_STATES.includes(state) ? [state] : [];
+  for (const k of list) { try { fs.unlinkSync(path.join(imageDir(), `${k}.png`)); } catch { /* 없음 */ } }
+  return true;
+});
+
+// ---------- 소리 ----------
+const SOUND_EXTS = ['mp3', 'm4a', 'aac', 'wav', 'ogg', 'oga', 'webm', 'flac'];
+const SOUND_MIME = { mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', ogg: 'audio/ogg', oga: 'audio/ogg', webm: 'audio/webm', flac: 'audio/flac' };
+const safeId = (id) => typeof id === 'string' && /^s[0-9a-z]{4,30}$/.test(id);
+ipcMain.handle('pet:pick-sounds', async () => {
+  const r = await dialog.showOpenDialog({ title: t('snd.pickTitle'), properties: ['openFile', 'multiSelections'], filters: [{ name: t('snd.filter'), extensions: SOUND_EXTS }] });
+  if (r.canceled) return [];
+  const out = [];
+  try { fs.mkdirSync(soundDir(), { recursive: true }); } catch (e) { log('sound dir', e); return []; }
+  for (const file of r.filePaths.slice(0, 20)) {
+    const ext = path.extname(file).slice(1).toLowerCase();
+    const name = path.basename(file);
+    try {
+      if (!SOUND_EXTS.includes(ext)) { out.push({ name, error: 'snd.errType' }); continue; }
+      if (fs.statSync(file).size > 15 * 1024 * 1024) { out.push({ name, error: 'snd.errBig' }); continue; }
+      const id = `s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+      fs.copyFileSync(file, path.join(soundDir(), `${id}.${ext}`));
+      out.push({ id, name, ext });
+    } catch (e) { log('pick-sound', e); out.push({ name, error: 'snd.errType' }); }
+  }
+  return out;
+});
+ipcMain.handle('pet:load-sound', (_e, id, ext) => {
+  if (!safeId(id) || !SOUND_EXTS.includes(ext)) return null;
+  try { return `data:${SOUND_MIME[ext]};base64,${fs.readFileSync(path.join(soundDir(), `${id}.${ext}`)).toString('base64')}`; } catch { return null; }
+});
+ipcMain.handle('pet:delete-sound', (_e, id, ext) => {
+  if (!safeId(id) || !SOUND_EXTS.includes(ext)) return false;
+  try { fs.unlinkSync(path.join(soundDir(), `${id}.${ext}`)); } catch { /* 없음 */ }
+  return true;
+});
+
+// ---------- 백업·복원·처음으로 ----------
+function readDirFiles(dir, okName) {
+  const out = {};
+  try { for (const f of fs.readdirSync(dir)) if (okName(f)) out[f] = fs.readFileSync(path.join(dir, f)).toString('base64'); } catch { /* 폴더 없음 */ }
+  return out;
+}
+const okImageName = (f) => IMAGE_STATES.some((k) => f === `${k}.png`);
+const okSoundName = (f) => { const m = /^(s[0-9a-z]{4,30})\.([a-z0-9]+)$/.exec(f); return !!m && SOUND_EXTS.includes(m[2]); };
+function wipeDir(dir, okName) {
+  try { for (const f of fs.readdirSync(dir)) if (okName(f)) fs.unlinkSync(path.join(dir, f)); } catch { /* 폴더 없음 */ }
+}
+ipcMain.handle('pet:export', async (_e, local) => {
+  const stamp = new Date().toISOString().slice(0, 10);
+  const r = await dialog.showSaveDialog({ title: t('backup.saveTitle'), defaultPath: `grimpet-backup-${stamp}.grimpet`, filters: [{ name: t('backup.filter'), extensions: ['grimpet'] }] });
+  if (r.canceled || !r.filePath) return { status: 'canceled' };
+  try {
+    const { pos, ...portable } = settings; // 화면 위치는 컴퓨터마다 달라서 뺀다
+    const data = Backup.pack({ appVersion: app.getVersion(), settings: portable, local, images: readDirFiles(imageDir(), okImageName), sounds: readDirFiles(soundDir(), okSoundName) });
+    fs.writeFileSync(r.filePath, JSON.stringify(data));
+    return { status: 'ok' };
+  } catch (e) { log('export', e); return { status: 'fail' }; }
+});
+ipcMain.handle('pet:import', async () => {
+  const r = await dialog.showOpenDialog({ title: t('backup.openTitle'), properties: ['openFile'], filters: [{ name: t('backup.filter'), extensions: ['grimpet', 'json'] }] });
+  if (r.canceled || !r.filePaths[0]) return { status: 'canceled' };
+  let data;
+  try {
+    if (fs.statSync(r.filePaths[0]).size > 400 * 1024 * 1024) return { status: 'fail' };
+    data = Backup.unpack(JSON.parse(fs.readFileSync(r.filePaths[0], 'utf8')));
+  } catch { data = null; }
+  if (!data) return { status: 'fail' };
+  const ok = await dialog.showMessageBox({ type: 'question', message: t('gen.importConfirm'), buttons: [t('menu.yes'), t('common.cancel')], defaultId: 0, cancelId: 1 });
+  if (ok.response !== 0) return { status: 'canceled' };
+  try {
+    wipeDir(imageDir(), okImageName); wipeDir(soundDir(), okSoundName);
+    fs.mkdirSync(imageDir(), { recursive: true }); fs.mkdirSync(soundDir(), { recursive: true });
+    for (const [f, b64] of Object.entries(data.images)) if (okImageName(f)) fs.writeFileSync(path.join(imageDir(), f), Buffer.from(b64, 'base64'));
+    for (const [f, b64] of Object.entries(data.sounds)) if (okSoundName(f)) fs.writeFileSync(path.join(soundDir(), f), Buffer.from(b64, 'base64'));
+    settings = cleanSettings({ ...data.settings, pos: settings.pos, onboarded: true });
+    saveSettingsNow(); applyAutoLaunch(); applyWorkspaces(); applyCapture(); watchBusy(); refreshTray();
+    return { status: 'ok', local: data.local };
+  } catch (e) { log('import', e); return { status: 'fail' }; }
+});
+ipcMain.handle('pet:reset', async () => {
+  const ok = await dialog.showMessageBox({ type: 'warning', message: t('gen.resetConfirm'), buttons: [t('menu.resetYes'), t('common.cancel')], defaultId: 1, cancelId: 1 });
+  if (ok.response !== 0) return false;
+  wipeDir(imageDir(), okImageName); wipeDir(soundDir(), okSoundName);
+  settings = { ...DEFAULTS };
+  saveSettingsNow(); applyAutoLaunch(); applyWorkspaces(); applyCapture(); watchBusy(); refreshTray();
+  return true;
+});
+
+// ---------- 화면과 주고받기 ----------
+ipcMain.handle('pet:init', () => {
+  const [x, y] = win ? win.getPosition() : [0, 0];
+  return {
+    ...stateFor(), size: { w: WIN_W, h: WIN_H }, position: { x, y }, images: loadImages(), update,
+    version: app.getVersion(), platform: process.platform, hideKey: hideKeyOk ? (process.platform === 'darwin' ? '⌘⇧Y' : 'Ctrl+Shift+Y') : null, smoke: !!SMOKE,
+  };
+});
+ipcMain.on('pet:move', (_e, x, y) => {
+  if (!win || !Number.isFinite(x) || !Number.isFinite(y)) return;
+  const nx = Math.round(x), ny = Math.round(y);
+  win.setPosition(nx, ny, false);
+  settings.pos = { x: nx, y: ny };
+  saveSettings();
+});
+ipcMain.on('pet:click-through', (_e, ignore) => { if (win) win.setIgnoreMouseEvents(!!ignore, { forward: true }); });
+ipcMain.on('pet:focus', () => { if (win && win.isVisible()) { win.setFocusable(true); win.focus(); } });
+ipcMain.on('pet:set', (_e, key, value) => { setSetting(key, value); });
+ipcMain.on('pet:status', (_e, s) => {
+  if (!s || typeof s !== 'object') return;
+  status = { dday: typeof s.dday === 'string' ? s.dday.slice(0, 60) : null, pomo: ['idle', 'run', 'paused'].includes(s.pomo) ? s.pomo : 'idle', hasImage: !!s.hasImage, stay: !!s.stay };
+  refreshTray();
+});
+ipcMain.on('pet:menu', () => { if (win) buildMenu().popup({ window: win }); });
+ipcMain.on('pet:hide', () => setVisible(false));
+ipcMain.on('pet:snooze', (_e, minutes) => snooze(Number(minutes) > 0 ? Math.min(Number(minutes), 720) : 0));
+ipcMain.on('pet:open', (_e, what) => {
+  if (what === 'download') openDownloadPage();
+  else if (what === 'help') shell.openExternal(HELP_PAGE);
+  else if (what === 'logs') { try { fs.mkdirSync(logDir(), { recursive: true }); } catch { /* 무시 */ } shell.openPath(logDir()); }
+});
+ipcMain.handle('pet:check-update', () => checkForUpdate());
+ipcMain.on('pet:log', (_e, msg) => log('renderer', String(msg).slice(0, 2000)));
+
+// 시험 실행: 화면이 준비되면 사진을 찍고 상태를 적은 뒤 끝낸다 (만들기 서버에서 확인용)
+const smokeErrors = [];
+async function finishSmoke(ready) {
+  const report = { ready, version: app.getVersion(), platform: process.platform, arch: process.arch, electron: process.versions.electron, displays: displays().length, busyRaw, hideKeyOk, errors: smokeErrors };
+  let shot = null;
+  try {
+    if (ready && win) {
+      // 펫이 화면 양쪽 끝까지 실제로 갈 수 있는지 잰다 (0에 가까울수록 끝에 딱 붙음)
+      const wa = screen.getPrimaryDisplay().workArea;
+      const range = await win.webContents.executeJavaScript('window.__gp.xRange()');
+      const home = win.getPosition();
+      report.edges = {};
+      for (const side of ['min', 'max']) {
+        const rect = await win.webContents.executeJavaScript(`window.__gp.move(${range[side]})`);
+        await new Promise((r) => setTimeout(r, 500));
+        const [wx] = win.getPosition();
+        report.edges[side] = side === 'min' ? Math.round(wx + rect.left - wa.x) : Math.round(wa.x + wa.width - (wx + rect.right));
+      }
+      await win.webContents.executeJavaScript(`window.__gp.move(${home[0]})`);
+      await new Promise((r) => setTimeout(r, 300));
+      if (Math.abs(report.edges.min) > 12 || Math.abs(report.edges.max) > 12) smokeErrors.push(`edge gap ${JSON.stringify(report.edges)}`);
+      shot = (await win.webContents.capturePage()).toPNG();
+    }
+  } catch (e) { smokeErrors.push(String(e && e.stack ? e.stack : e)); }
+  try {
+    fs.mkdirSync(SMOKE, { recursive: true });
+    if (shot) fs.writeFileSync(path.join(SMOKE, 'shot.png'), shot);
+    fs.writeFileSync(path.join(SMOKE, 'status.json'), JSON.stringify(report, null, 2));
+  } catch (e) { console.error(e); }
+  app.exit(ready && !smokeErrors.length ? 0 : 1);
+}
+ipcMain.on('pet:ready', () => { if (SMOKE) setTimeout(() => finishSmoke(true), 4000); });
+
+// ---------- 시작 ----------
+if (SMOKE) app.setPath('userData', path.join(SMOKE, 'userdata'));
+// 그래픽 가속이 막힌 컴퓨터에서도 투명 창이 제대로 보이게
+app.commandLine.appendSwitch('enable-unsafe-swiftshader');
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('second-instance', () => setVisible(true));
+  app.whenReady().then(() => {
+    if (process.platform === 'win32') app.setAppUserModelId('kr.grimpet.app');
+    if (process.platform === 'darwin' && app.dock) app.dock.hide();
+    session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
+    loadSettings();
+    applyAutoLaunch();
+    try { hideKeyOk = globalShortcut.register(HIDE_KEY, () => setVisible(!shouldShow())); } catch { hideKeyOk = false; }
+    createWindow();
+    createTray();
+    watchBusy();
+    if (SMOKE) {
+      win.webContents.on('console-message', (e) => { if (e && e.level === 'error') smokeErrors.push(String(e.message)); });
+      setTimeout(() => finishSmoke(false), 30000);
+    } else {
+      setTimeout(checkForUpdate, 30 * 1000);
+      setInterval(checkForUpdate, UPDATE_EVERY_MS);
+    }
+    setInterval(checkMeeting, 15 * 1000);
+    setInterval(checkIdle, 10 * 1000);
+    setInterval(refreshTray, 10 * 60 * 1000);
+    for (const ev of ['display-metrics-changed', 'display-added', 'display-removed']) screen.on(ev, applyVisibility);
+    powerMonitor.on('on-battery', applyVisibility);
+    powerMonitor.on('on-ac', applyVisibility);
+    powerMonitor.on('suspend', () => { if (win) win.webContents.send('pet:command', 'suspend'); });
+    powerMonitor.on('resume', () => { if (win) win.webContents.send('pet:command', 'resume'); applyVisibility(); });
+  });
+  app.on('window-all-closed', (e) => e.preventDefault());
+  app.on('before-quit', () => { quitting = true; });
+  app.on('will-quit', () => {
+    globalShortcut.unregisterAll();
+    if (saveTimer) saveSettingsNow();
+    if (busyProc) { try { busyProc.kill(); } catch { /* 이미 끝남 */ } }
+  });
+}
