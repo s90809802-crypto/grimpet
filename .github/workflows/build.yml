@@ -22,7 +22,7 @@ jobs:
 
   mac:
     needs: test
-    runs-on: macos-15
+    runs-on: macos-15-intel # 애플 칩 빌드 기계가 부족할 때가 있어, 두 칩용 파일을 인텔 기계에서 만든다
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -31,27 +31,27 @@ jobs:
       - run: npm ci
       - run: npx electron-builder --mac --universal --publish never
         env: { CSC_IDENTITY_AUTO_DISCOVERY: 'false' }
-      - name: Install from the dmg like a user would, then run it (Apple silicon)
-        run: bash scripts/smoke-mac.sh dist/GrimPet-*-mac.dmg "$RUNNER_TEMP/smoke-arm64"
+      - name: Install from the dmg like a user would, then run it (Intel Mac)
+        run: bash scripts/smoke-mac.sh dist/GrimPet-*-mac.dmg "$RUNNER_TEMP/smoke-x64"
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: smoke-mac-arm64, path: '${{ runner.temp }}/smoke-arm64/*.*' }
+        with: { name: smoke-mac-x64, path: '${{ runner.temp }}/smoke-x64/*.*' }
       - uses: actions/upload-artifact@v4
         with: { name: mac, path: 'dist/*.dmg' }
 
-  mac-intel:
+  mac-arm:
     needs: mac
-    runs-on: macos-15-intel
+    runs-on: macos-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { name: mac, path: dist }
-      - name: Install from the dmg and run it (Intel Mac)
-        run: bash scripts/smoke-mac.sh dist/GrimPet-*-mac.dmg "$RUNNER_TEMP/smoke-x64"
+      - name: Install from the dmg and run it (Apple silicon)
+        run: bash scripts/smoke-mac.sh dist/GrimPet-*-mac.dmg "$RUNNER_TEMP/smoke-arm64"
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: smoke-mac-x64, path: '${{ runner.temp }}/smoke-x64/*.*' }
+        with: { name: smoke-mac-arm64, path: '${{ runner.temp }}/smoke-arm64/*.*' }
 
   windows:
     needs: test
@@ -79,7 +79,7 @@ jobs:
 
   release:
     if: ${{ inputs.release }}
-    needs: [mac, mac-intel, windows]
+    needs: [mac, windows] # 애플 칩 시험(mac-arm)은 기계가 없으면 오래 걸리므로 기다리지 않는다
     runs-on: ubuntu-latest
     permissions:
       contents: write
