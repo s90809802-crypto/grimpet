@@ -14,6 +14,8 @@ export function createPet(root) {
   let face = 'front';    // 그림이 보는 쪽: left / front / right
   let shown = null;
   let poseClass = '';
+  let peek = null;       // 'left' | 'right' | 'bottom' | null
+  const visible = () => imgs[shown] || placeholder;
 
   function layout() {
     root.style.setProperty('--pet-h', `${h}px`);
@@ -23,6 +25,19 @@ export function createPet(root) {
       const height = ratio * h > maxW ? maxW / ratio : h; // 옆으로 긴 그림은 너비에 맞춘다
       img.style.height = `${Math.round(height)}px`;
     }
+    applyPeek();
+  }
+
+  // 빼꼼: 그림을 가장자리 밖으로 밀고, 밖으로 나간 부분은 잘라서 머리만 보이게 한다
+  function applyPeek() {
+    root.classList.toggle('peeking', !!peek);
+    holder.classList.remove('peek-left', 'peek-right', 'peek-bottom');
+    if (!peek) { holder.style.removeProperty('--peek'); return; }
+    const el = visible();
+    const amount = peek === 'bottom' ? el.offsetHeight * 0.42 : el.offsetWidth * 0.55;
+    holder.style.setProperty('--peek', `${Math.round(amount)}px`);
+    holder.classList.add(`peek-${peek}`);
+    holder.style.transform = '';
   }
 
   async function setImages(urls) {
@@ -67,6 +82,11 @@ export function createPet(root) {
   // 반환값: 매 프레임 다시 불러야 하면 true (CSS가 맡는 동작이면 false)
   function setPose(action, t) {
     show(frameFor(action, t));
+    if (peek && action !== 'drag') { // 빼꼼 중에는 CSS가 맡는다
+      if (poseClass) { holder.classList.remove(poseClass); poseClass = ''; }
+      holder.style.transform = '';
+      return false;
+    }
     const cls = CSS_POSES.includes(action) ? `pose-${action}` : '';
     if (cls !== poseClass) {
       if (poseClass) holder.classList.remove(poseClass);
@@ -96,7 +116,13 @@ export function createPet(root) {
     const el = imgs[shown] || placeholder;
     const r = el.getBoundingClientRect();
     const pad = Math.min(6, r.width * 0.05);
-    return { left: r.left + pad, top: r.top + pad, right: r.right - pad, bottom: r.bottom - pad };
+    const out = { left: r.left + pad, top: r.top + pad, right: r.right - pad, bottom: r.bottom - pad };
+    // 빼꼼 중에는 보이는 부분만 누를 수 있다
+    const cut = parseFloat(holder.style.getPropertyValue('--peek')) || 0;
+    if (peek === 'left') out.left = r.left + cut;
+    if (peek === 'right') out.right = r.right - cut;
+    if (peek === 'bottom') out.bottom = r.bottom - cut;
+    return out;
   }
 
   return {
@@ -104,6 +130,8 @@ export function createPet(root) {
     setFacing(dir) { facing = dir; },
     setFace(v) { face = ['left', 'front', 'right'].includes(v) ? v : 'front'; },
     setSize(key) { h = HEIGHTS[key] || HEIGHTS.small; layout(); },
+    setPeek(side) { peek = ['left', 'right', 'bottom'].includes(side) ? side : null; applyPeek(); },
+    get width() { return visible().offsetWidth; },
     setPlaceholderText(text) { placeholder.querySelector('span').textContent = text; },
     get hasImage() { return !!imgs.base; },
     get has() { return Object.keys(imgs); },

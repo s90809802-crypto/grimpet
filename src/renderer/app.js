@@ -68,7 +68,7 @@ function applyLook() {
   pet.setSize(settings.size);
   pet.setFace(prefs.face);
   document.documentElement.style.setProperty('--pet-h', `${pet.height}px`);
-  document.documentElement.style.setProperty('--head-gap', `${pet.height + 26}px`);
+  document.documentElement.style.setProperty('--head-gap', `${Math.round(pet.height * (peek === 'bottom' ? 0.5 : 1)) + 26}px`);
   refreshRect();
   updateShift(true);
 }
@@ -95,6 +95,7 @@ function margins() {
   return { left: size.w / 2 - half, right: size.w / 2 - half };
 }
 const xRange = () => G.petXRange(wa, size.w, margins());
+const petWidth = () => Math.max(40, pet.width);
 function moveWindow() { bridge.moveTo(Math.round(pos.x), Math.round(pos.y)); updateShift(); }
 let lastShift = null;
 function updateShift(force = false) {
@@ -220,6 +221,16 @@ const canAutoSpeak = () => settings.bubbles && !mutedToday() && !PF.inQuietHours
 
 // ---------- 행동 ----------
 const state = { action: 'idle', until: 0, targetX: 0, t: 0, vy: 0 };
+// 빼꼼: 화면 가장자리에 끌어다 놓으면 머리만 내밀고 가만히 있는다 ('left' | 'right' | 'bottom' | null)
+let peek = ['left', 'right', 'bottom'].includes(store.get('peek', null)) ? store.get('peek', null) : null;
+function setPeek(side, announce = false) {
+  if (side === peek) return;
+  peek = side;
+  if (side) store.set('peek', side); else store.del('peek');
+  pet.setPeek(side);
+  applyLook();
+  if (side && announce && !store.get('peekSaid', false)) { store.set('peekSaid', true); say('peek', {}, { force: true, ms: 5000 }); }
+}
 let away = false;
 function startAction(action, seconds) {
   state.action = action;
@@ -235,6 +246,7 @@ function chooseNext() {
   if (timer.mode && timer.clock.pausedAt) return startAction('idle', 30);
   if (timer.mode === 'focus') return startAction('study', 30);
   if (timer.mode === 'break') return startAction('rest', 30);
+  if (peek) return startAction('idle', 30);
   if (away) return startAction('sleep', 30);
   const h = now().getHours();
   if (h >= 1 && h < 6 && Math.random() < 0.5) return startAction('sleep', 60);
@@ -448,7 +460,7 @@ function openPanel(id) {
   setIgnore(false);
   if (id !== 'card') bridge.focus();
 }
-function releaseFocus() { if (!anyPanelOpen()) bridge.blur(); } // 창을 다 닫으면 키보드를 원래 쓰던 앱에 돌려준다
+function releaseFocus() { if (!anyPanelOpen() && !drag.active) bridge.blur(); } // 창을 다 닫으면 키보드를 원래 쓰던 앱에 돌려준다
 function closePanel(id) { $(id).classList.add('hidden'); clearTimeout(cardTimer); releaseFocus(); }
 function closeAll() { for (const p of PANELS) if (!(p === 'onboard' && !settings.onboarded)) $(p).classList.add('hidden'); clearTimeout(cardTimer); releaseFocus(); }
 window.addEventListener('keydown', (e) => {
@@ -592,24 +604,33 @@ function setIgnore(v) {
   ignoring = v;
   bridge.setClickThrough(v);
 }
-const drag = { active: false, moved: false, sx: 0, sy: 0, px: 0, py: 0 };
+const drag = { active: false, moved: false, sx: 0, sy: 0, px: 0, py: 0, heldAt: 0 };
 function endDrag(click) {
   if (!drag.active) return;
   drag.active = false;
   if (!drag.moved) { if (click) { fireSound('click'); toggleCard(); } return; }
-  if (pos.y < floor() - 2) { state.vy = 0; startAction('fall', 10); } else { pos.y = floor(); moveWindow(); startAction('idle', 2.5); }
+  // 가장자리 밖으로 끌어다 놓았으면 그쪽에서 머리만 빼꼼
+  const r = xRange();
+  const w = petWidth();
+  const side = pos.y > floor() + pet.height * 0.22 ? 'bottom' : pos.x < r.min - w * 0.18 ? 'left' : pos.x > r.max + w * 0.18 ? 'right' : null;
+  pos.x = Math.min(Math.max(pos.x, r.min), r.max);
+  if (side) { pos.y = floor(); moveWindow(); setPeek(side, true); startAction('idle', 30); }
+  else if (pos.y < floor() - 2) { state.vy = 0; startAction('fall', 10); } else { pos.y = floor(); moveWindow(); startAction('idle', 2.5); }
   kick();
 }
 window.addEventListener('mousemove', (e) => {
-  if (drag.active && !(e.buttons & 1)) endDrag(false); // 단추를 뗀 걸 놓쳤으면 여기서 끝낸다
   if (drag.active) {
+    // 단추를 누르지 않은 움직임이 섞여 들어오면 무시한다. 그런 것만 1초 가까이 이어지면 단추를 뗀 걸 놓친 것으로 보고 끝낸다
+    if (!(e.buttons & 1)) { if (performance.now() - drag.heldAt > 900) endDrag(false); return; }
+    drag.heldAt = performance.now();
     const dx = e.screenX - drag.sx, dy = e.screenY - drag.sy;
-    if (!drag.moved && Math.abs(dx) + Math.abs(dy) > 4) { drag.moved = true; startAction('drag', 3600); hideBubble(); toggleCard(false); }
+    if (!drag.moved && Math.abs(dx) + Math.abs(dy) > 4) { drag.moved = true; setPeek(null); startAction('drag', 3600); hideBubble(); toggleCard(false); }
     if (drag.moved) {
       pickDisplay(e.screenX, e.screenY); // 끌고 간 모니터를 따라간다
       const r = xRange();
-      pos.x = Math.min(Math.max(drag.px + dx, r.min), r.max);
-      pos.y = G.clampY(drag.py + dy, wa, size.h, size.h - (pet.height + 26));
+      const over = petWidth() * 0.6; // 가장자리 밖으로 조금 더 끌 수 있다 (놓으면 빼꼼)
+      pos.x = Math.min(Math.max(drag.px + dx, r.min - over), r.max + over);
+      pos.y = Math.min(Math.max(drag.py + dy, wa.y - (size.h - (pet.height + 26))), floor() + pet.height * 0.6);
       moveWindow();
     }
     return;
@@ -624,11 +645,10 @@ document.addEventListener('mouseleave', () => { if (!drag.active) setIgnore(true
 window.addEventListener('mousedown', (e) => {
   if (e.button !== 0 || !inRect(e.clientX, e.clientY, petRect) || modalOpen()) return;
   if (e.target.closest('.panel')) return;
-  Object.assign(drag, { active: true, moved: false, sx: e.screenX, sy: e.screenY, px: pos.x, py: pos.y });
+  Object.assign(drag, { active: true, moved: false, sx: e.screenX, sy: e.screenY, px: pos.x, py: pos.y, heldAt: performance.now() });
   if (state.action === 'walk') startAction('idle', 4);
 });
 window.addEventListener('mouseup', () => endDrag(true));
-window.addEventListener('blur', () => endDrag(false));
 window.addEventListener('contextmenu', (e) => {
   e.preventDefault();
   if (inRect(e.clientX, e.clientY, petRect) && !modalOpen()) bridge.menu();
@@ -1181,7 +1201,7 @@ bridge.onCommand((name, arg) => {
   else if (name === 'pomo-toggle') togglePause();
   else if (name === 'pomo-stop') stopPomodoro();
   else if (name === 'toggle-stay') { prefs.stay = !prefs.stay; savePrefs(); if (prefs.stay && state.action === 'walk') startAction('idle', 3); if (isOpen('settings')) selectTab(settingsTab); syncStatus(); }
-  else if (name === 'home') { pos = { ...arg }; settle(); startAction('happy', 2); }
+  else if (name === 'home') { setPeek(null); pos = { ...arg }; settle(); startAction('happy', 2); }
   else if (name === 'away') { away = !!arg; state.until = 0; document.body.classList.toggle('away', away && !timer.mode); }
   else if (name === 'update') { update = arg; if (isOpen('card')) fillCard(); if (store.get('updateSaid', '') !== arg.version) { store.set('updateSaid', arg.version); say('update', {}, { force: true }); } }
   else if (name === 'suspend') { flushFocus(); }
@@ -1229,6 +1249,8 @@ function frame(nowMs) {
 bridge.setClickThrough(true); // 새로 읽은 뒤에도 메인과 상태가 같도록 처음 값을 알린다
 applyI18n();
 await pet.setImages(images);
+if (query.get('peek')) peek = query.get('peek');
+pet.setPeek(peek);
 applyLook();
 if (REAL) settle(); else { pos = { x: 0, y: 0 }; }
 syncStatus();

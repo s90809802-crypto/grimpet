@@ -232,3 +232,9 @@ button.chip:hover { background: var(--bg2); }
 ::-webkit-scrollbar-thumb { background: var(--line); border-radius: 8px; border: 2px solid var(--bg); }
 
 body.away .pose-sleep, body.away .pose-idle { animation-play-state: paused; } /* 자리를 비우면 움직임을 멈춰 전기를 아낀다 */
+
+/* ---------- 빼꼼: 가장자리에서 머리만 내밀기 ---------- */
+.pet.peeking .pet-shadow, .pet.peeking .pet-base { display: none; }
+.peek-left { transform: translateX(calc(var(--peek) * -1)) rotate(0.001rad); clip-path: inset(-30px -30px -30px var(--peek)); }
+.peek-right { transform: translateX(var(--peek)); clip-path: inset(-30px var(--peek) -30px -30px); }
+.peek-bottom { transform: translateY(calc(var(--peek) + 14px)); clip-path: inset(-30px -30px calc(var(--peek) + 14px) -30px); }

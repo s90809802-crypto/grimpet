@@ -28,6 +28,7 @@
       unmute: ['다시 말 걸어도 되는구나! 반가워.'],
       placeholder: ['나를 눌러서 그림을 넣어 줘!', '아직 빈 액자야. 네 그림을 기다리고 있어 🖼️'],
       update: ['새 버전이 나왔어! 나를 눌러서 받아 줘.'],
+      peek: ['여기서 조용히 지켜볼게 👀 끌어내면 다시 나올게!'],
     },
     en: {
       hello: ['Hi! I\'ll keep you company today 🐾', 'You\'re here! I was waiting.', 'Good to see you, {call}! What\'s the plan today?'],
@@ -56,6 +57,7 @@
       unmute: ['I can talk again! Yay.'],
       placeholder: ['Click me to add your drawing!', 'I\'m an empty frame, waiting for your art 🖼️'],
       update: ['A new version is out! Click me to get it.'],
+      peek: ['I\'ll watch quietly from here 👀 Drag me out to bring me back!'],
     },
   };
 

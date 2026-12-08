@@ -550,6 +550,37 @@ async function finishSmoke(ready) {
       await win.webContents.executeJavaScript(`window.__gp.move(${home[0]})`);
       await new Promise((r) => setTimeout(r, 300));
       if (Math.abs(report.edges.min) > 12 || Math.abs(report.edges.max) > 12) smokeErrors.push(`edge gap ${JSON.stringify(report.edges)}`);
+      // 펫을 마우스로 잡아 끌면 실제로 따라오는지 (처음 안내를 닫은 뒤)
+      {
+        await win.webContents.executeJavaScript("document.getElementById('ob-skip').click(); 0");
+        await new Promise((r) => setTimeout(r, 800));
+        const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+        const dragBy = async (total) => {
+          const rect = await win.webContents.executeJavaScript('window.__gp.petRect');
+          const [wx0, wy0] = win.getPosition();
+          const cx = Math.round((rect.left + rect.right) / 2), cy = Math.round((rect.top + rect.bottom) / 2);
+          const send = (type, dx, extra = {}) => win.webContents.sendInputEvent({ type, x: cx + dx, y: cy, globalX: wx0 + cx + dx, globalY: wy0 + cy, button: 'left', clickCount: 1, ...extra });
+          send('mouseMove', 0);
+          send('mouseDown', 0);
+          for (const f of [0.1, 0.3, 0.6, 0.8, 1]) { send('mouseMove', Math.round(total * f), { modifiers: ['leftButtonDown'] }); await wait(120); }
+          send('mouseUp', total);
+          await wait(700);
+          return win.getPosition()[0] - wx0;
+        };
+        report.dragMoved = await dragBy(120);
+        if (Math.abs(report.dragMoved - 120) > 15) smokeErrors.push(`drag moved ${report.dragMoved}px, expected 120`);
+        // 왼쪽 가장자리 밖으로 끌어다 놓으면 빼꼼, 다시 끌어내면 원래대로
+        await win.webContents.executeJavaScript(`window.__gp.move(${range.min})`);
+        await wait(300);
+        await dragBy(-90);
+        report.peekAfterEdgeDrop = await win.webContents.executeJavaScript("JSON.parse(localStorage.getItem('peek'))");
+        if (report.peekAfterEdgeDrop !== 'left') smokeErrors.push(`peek expected left, got ${report.peekAfterEdgeDrop}`);
+        await dragBy(200);
+        report.peekAfterDragOut = await win.webContents.executeJavaScript("localStorage.getItem('peek')");
+        if (report.peekAfterDragOut !== null) smokeErrors.push('peek did not clear after dragging out');
+        await win.webContents.executeJavaScript(`window.__gp.move(${home[0]})`);
+        await wait(300);
+      }
       // 창 닫기 단축키를 눌러도 펫이 사라지지 않는지
       win.close();
       await new Promise((r) => setTimeout(r, 300));

@@ -1,7 +1,7 @@
 {
   "name": "grim-pet",
   "productName": "Grim Pet",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "description": "내 그림이 바탕화면을 돌아다니는 펫이 되는 앱, 그림펫",
   "main": "src/main/main.js",
   "author": "Grim Pet",
