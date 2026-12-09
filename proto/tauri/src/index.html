@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<title>Grim Pet proto</title>
+<style>
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; user-select: none; }
+  #pet { position: absolute; left: 50%; bottom: 8px; translate: -50% 0; width: 120px; height: 150px; cursor: grab; animation: bob 1.2s ease-in-out infinite; }
+  @keyframes bob { 50% { transform: translateY(-6px); } }
+  #info { position: absolute; left: 50%; bottom: 170px; translate: -50% 0; background: #fff8ec; color: #4a372b; border: 2px solid #e5d3b8; border-radius: 14px; padding: 8px 12px; font: 600 14px system-ui, sans-serif; white-space: nowrap; }
+</style>
+<div id="info">시험판</div>
+<svg id="pet" viewBox="0 0 120 150" aria-label="pet">
+  <ellipse cx="60" cy="143" rx="38" ry="6" fill="rgba(0,0,0,.18)"/>
+  <rect x="42" y="100" width="36" height="34" rx="8" fill="#6ea3e8" stroke="#5a4636" stroke-width="3"/>
+  <circle cx="60" cy="62" r="44" fill="#ffd6a8" stroke="#5a4636" stroke-width="3"/>
+  <circle cx="45" cy="58" r="5" fill="#222"/><circle cx="75" cy="58" r="5" fill="#222"/>
+  <path d="M52 74 q8 7 16 0" fill="none" stroke="#222" stroke-width="3" stroke-linecap="round"/>
+</svg>
+<script src="app.js"></script>

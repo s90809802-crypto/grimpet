@@ -1,0 +1,39 @@
+# 가벼운 엔진(Tauri) 시험. 손으로만 돌린다
+name: proto-tauri
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: proto/tauri
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm install
+      - run: npx tauri icon ../../build/icon.png
+      - run: npx tauri build
+      - name: Sizes
+        run: |
+          find src-tauri/target/release/bundle -maxdepth 2 -type f \( -name '*.dmg' -o -name '*.exe' \) -exec ls -la {} \;
+          du -sh src-tauri/target/release/bundle/macos/*.app 2>/dev/null || true
+          ls -la src-tauri/target/release/grimpet-proto* 2>/dev/null || true
+      - name: Screenshot (mac)
+        if: runner.os == 'macOS'
+        run: |
+          open src-tauri/target/release/bundle/macos/GrimPetProto.app
+          sleep 8
+          screencapture -x "$RUNNER_TEMP/proto-mac.png" || true
+          pgrep -fl grimpet-proto || echo "not running"
+      - uses: actions/upload-artifact@v4
+        if: always() && runner.os == 'macOS'
+        with: { name: proto-mac-shot, path: "${{ runner.temp }}/proto-mac.png", if-no-files-found: ignore }
