@@ -271,3 +271,30 @@ body.away .pose-sleep, body.away .pose-idle { animation-play-state: paused; } /*
 .pet.hiding { visibility: hidden; }
 .game-over .row-btns { width: 100%; }
 .game-over .text-btn, .game-tile em, .rps-board small { white-space: nowrap; }
+
+/* ---------- 되돌리기 막대, 더 보기 ---------- */
+.undo { position: sticky; bottom: -1.1rem; margin: 0.8rem -0.3rem -0.3rem; padding: 0.5rem 0.6rem 0.5rem 0.9rem; display: flex; align-items: center; justify-content: space-between; gap: 8px; border-radius: 12px; background: var(--ink); color: var(--bg); font-size: 0.92rem; z-index: 3; }
+.undo span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.undo .text-btn { flex: none; background: var(--bg); color: var(--ink); border-color: var(--bg); font-weight: 700; }
+.more { margin-top: 0.9rem; border-top: 1.5px dashed var(--line); padding-top: 0.2rem; }
+.more summary { cursor: pointer; font-size: 0.92rem; color: var(--ink2); font-weight: 700; padding: 0.45rem 0; list-style: none; }
+.more summary::-webkit-details-marker { display: none; }
+.more summary::before { content: "▸ "; }
+.more[open] summary::before { content: "▾ "; }
+/* ---------- 펫 보관함 ---------- */
+.pet-list { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 0.5rem; }
+.pet-chip { position: relative; width: 58px; border: 1.5px solid var(--line); background: var(--bg); color: var(--ink); border-radius: 12px; padding: 4px 3px 3px; display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 0.78rem; }
+.pet-chip.on { border-color: var(--accent); outline: 1.5px solid var(--accent); font-weight: 700; }
+.pet-chip i { width: 40px; height: 40px; border-radius: 8px; background: var(--bg2) center / contain no-repeat; display: flex; align-items: center; justify-content: center; font-style: normal; font-size: 1.2rem; color: var(--ink2); }
+.pet-chip span { max-width: 52px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pet-chip .rm { position: absolute; top: -6px; right: -6px; width: 18px; height: 18px; border-radius: 50%; border: 0; background: var(--bg); color: var(--ink2); font-size: 12px; line-height: 18px; padding: 0; box-shadow: 0 1px 3px var(--shadow); }
+.pet-chip .rm.armed { width: auto; padding: 0 5px; color: var(--danger); font-weight: 700; }
+.pet-chip.add { border-style: dashed; color: var(--ink2); justify-content: center; }
+/* ---------- 꾸미기 ---------- */
+.acc-list { display: grid; grid-template-columns: repeat(5, 1fr); gap: 5px; }
+.acc-item { border: 1.5px solid var(--line); background: var(--bg); color: var(--ink); border-radius: 10px; padding: 5px 1px 3px; display: flex; flex-direction: column; align-items: center; font-size: 1.35rem; line-height: 1.2; }
+.acc-item small { font-size: 0.68rem; color: var(--ink2); white-space: nowrap; }
+.acc-item.on { border-color: var(--accent); outline: 1.5px solid var(--accent); }
+.acc-item.locked { opacity: 0.55; cursor: default; filter: grayscale(1); }
+.pet-acc { position: absolute; translate: -50% -50%; line-height: 1; pointer-events: none; font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif; }
+#acc-adjust .seg { margin-top: 0.5rem; }

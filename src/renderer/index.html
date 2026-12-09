@@ -15,6 +15,8 @@
 <script src="../shared/sounds.js"></script>
 <script src="../shared/imagecore.js"></script>
 <script src="../shared/games.js"></script>
+<script src="../shared/rewards.js"></script>
+<script src="../shared/pets.js"></script>
 </head>
 <body>
   <div id="bubble" class="bubble panel hidden" role="status"><span id="bubble-text"></span></div>
@@ -70,6 +72,12 @@
     <div class="sheet-head"><b id="imgedit-title"></b><button id="imgedit-close" class="icon-btn" data-i18n-aria="common.close">×</button></div>
     <div class="preview-wrap"><div id="imgedit-preview" class="preview"></div></div>
     <div id="imgedit-error" class="error"></div>
+    <div id="ie-anim-row">
+      <div class="label" data-i18n="img.anim"></div>
+      <div class="seg" id="ie-anim"><button data-v="keep" data-i18n="img.animKeep"></button><button data-v="still" data-i18n="img.animStill"></button></div>
+      <div id="ie-anim-note" class="sub small left" data-i18n="img.animNote"></div>
+    </div>
+    <div id="ie-tools">
     <div class="label" data-i18n="img.bg"></div>
     <div class="seg" id="ie-bg">
       <button data-v="auto" data-i18n="img.bgAuto"></button>
@@ -81,6 +89,7 @@
       <button data-v="0" data-i18n="img.outlineNone"></button>
       <button data-v="6" data-i18n="img.outlineThin"></button>
       <button data-v="12" data-i18n="img.outlineThick"></button>
+    </div>
     </div>
     <div class="row-btns">
       <button id="imgedit-cancel" class="text-btn" data-i18n="common.cancel"></button>
@@ -181,21 +190,34 @@
     </div>
 
     <section class="pane" data-pane="character">
+      <div class="label"><span data-i18n="pets.title"></span> <small data-i18n="pets.hint"></small></div>
+      <div id="pet-list" class="pet-list"></div>
+      <div class="add-row"><input id="pet-name" class="field" maxlength="12" data-i18n-ph="pets.namePh" data-i18n-aria="pets.namePh"><button id="pet-export" class="text-btn" data-i18n="pets.export"></button><button id="pet-import" class="text-btn" data-i18n="pets.import"></button></div>
+      <div id="pet-msg" class="error"></div>
       <div class="label"><span data-i18n="ch.drawings"></span> <small data-i18n="ch.drawingsHint"></small></div>
       <div id="img-slots" class="slots"></div>
       <div id="img-error" class="error"></div>
       <div class="sub small" data-i18n="ch.rights"></div>
       <button id="img-reset" class="text-btn wide" data-i18n="ch.reset"></button>
+      <div class="label"><span data-i18n="acc.title"></span> <small id="acc-next"></small></div>
+      <div id="acc-list" class="acc-list"></div>
+      <div id="acc-adjust">
+        <div class="range-row"><span data-i18n="acc.x"></span><input id="acc-x" type="range" min="0" max="100" step="1" data-i18n-aria="acc.x"></div>
+        <div class="range-row"><span data-i18n="acc.y"></span><input id="acc-y" type="range" min="-15" max="100" step="1" data-i18n-aria="acc.y"></div>
+        <div class="seg" id="acc-size"><button data-v="0.7" data-i18n="ch.sizeS"></button><button data-v="1" data-i18n="ch.sizeM"></button><button data-v="1.4" data-i18n="ch.sizeL"></button></div>
+      </div>
       <div class="label" data-i18n="ch.size"></div>
       <div class="seg" id="c-size">
         <button data-v="xs" data-i18n="ch.sizeXs"></button><button data-v="small" data-i18n="ch.sizeS"></button><button data-v="medium" data-i18n="ch.sizeM"></button><button data-v="large" data-i18n="ch.sizeL"></button>
       </div>
+      <details class="more"><summary data-i18n="common.more"></summary>
       <div class="label" data-i18n="ch.opacity"></div>
       <div class="seg" id="c-opacity"><button data-v="1">100%</button><button data-v="0.8">80%</button><button data-v="0.6">60%</button></div>
       <div class="label"><span data-i18n="ch.facing"></span> <small data-i18n="ch.facingHint"></small></div>
       <div class="seg" id="c-face"><button data-v="left" data-i18n="ch.faceLeft"></button><button data-v="front" data-i18n="ch.faceFront"></button><button data-v="right" data-i18n="ch.faceRight"></button></div>
       <label class="switch-row"><span><span data-i18n="ch.stay"></span> <small data-i18n="ch.stayHint"></small></span><input id="c-stay" type="checkbox"><i></i></label>
       <div class="sub small left" data-i18n="ch.peekHint"></div>
+      </details>
       <div class="label" data-i18n="ch.name"></div>
       <div class="add-row"><input id="c-name" class="field" maxlength="10" data-i18n-ph="ob.namePh"><button id="c-name-save" class="text-btn" data-i18n="common.save"></button></div>
     </section>
@@ -266,9 +288,11 @@
       <div class="label" data-i18n="gen.auto"></div>
       <label class="switch-row"><span data-i18n="gen.autoLaunch"></span><input id="g-autolaunch" type="checkbox"><i></i></label>
       <label class="switch-row"><span><span data-i18n="gen.hideBusy"></span> <small data-i18n="gen.hideBusyHint"></small></span><input id="g-busy" type="checkbox"><i></i></label>
+      <details class="more"><summary data-i18n="common.more"></summary>
       <label class="switch-row"><span data-i18n="gen.hideMeet"></span><input id="g-meet" type="checkbox"><i></i></label>
       <label class="switch-row"><span><span data-i18n="gen.noCapture"></span> <small data-i18n="gen.noCaptureHint"></small></span><input id="g-capture" type="checkbox"><i></i></label>
       <div id="g-shortcut" class="sub small left"></div>
+      </details>
       <div class="label" data-i18n="gen.backup"></div>
       <div class="row-btns even"><button id="g-export" class="text-btn" data-i18n="gen.export"></button><button id="g-import" class="text-btn" data-i18n="gen.import"></button></div>
       <div id="g-backup-msg" class="sub small left"></div>
@@ -276,9 +300,12 @@
       <div id="g-version" class="sub small left"></div>
       <div class="sub small left" data-i18n="gen.privacy"></div>
       <div class="row-btns even"><button id="g-update" class="text-btn" data-i18n="gen.checkUpdate"></button><button id="g-help" class="text-btn" data-i18n="gen.help"></button></div>
+      <details class="more"><summary data-i18n="common.more"></summary>
       <div class="row-btns even"><button id="g-logs" class="text-btn" data-i18n="gen.logs"></button><button id="g-guide" class="text-btn" data-i18n="gen.guide"></button></div>
       <button id="g-reset" class="text-btn ghost wide danger" data-i18n="gen.reset"></button>
+      </details>
     </section>
+    <div id="undo" class="undo gone" role="status"><span id="undo-text"></span><button id="undo-btn" class="text-btn" data-i18n="common.undo"></button></div>
   </div>
 
   <div id="hearts" class="hearts"></div>

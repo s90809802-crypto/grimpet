@@ -35,6 +35,17 @@
       seekGone: ['어디 갔어? 숨바꼭질은 여기까지 할게 🙈'],
       gameFocus: ['지금은 집중 시간이야. 쉬는 시간에 같이 놀자 📚'],
       welcomeBack: ['다시 왔구나! 기다렸어 🐾', '어서 와! 잠깐 쉬다 왔어?'],
+      unlock: ['집중한 덕분에 {item} 꾸미기가 열렸어! 설정 → 캐릭터에서 씌워 줘 ✨'],
+      tips: [
+        '💡 나를 쓱쓱 쓰다듬으면(마우스로 문지르기) 좋아해!',
+        '💡 나를 화면 끝 밖으로 끌어다 놓아 봐. 머리만 빼꼼 내밀고 조용히 있을게.',
+        '💡 나를 오른쪽 클릭(두 손가락 클릭)하면 메뉴가 나와.',
+        '💡 심심하면 나를 누르고 🎮 놀이를 눌러 봐. 숨바꼭질 하자!',
+        '💡 설정 → 말풍선에 네가 듣고 싶은 말을 넣으면 내가 말해 줄게.',
+        '💡 뽀모도로로 집중하면 꾸미기가 하나씩 열려. 첫 선물은 25분!',
+        '💡 설정 → 소리에 네 목소리를 넣으면 내가 그 소리를 낼 수 있어.',
+        '💡 잠깐 숨기고 싶으면 나를 누르고 "1시간 숨기기"를 눌러.',
+      ],
     },
     en: {
       hello: ['Hi! I\'ll keep you company today 🐾', 'You\'re here! I was waiting.', 'Good to see you, {call}! What\'s the plan today?'],
@@ -70,6 +81,17 @@
       seekGone: ['Where did you go? Let\'s stop here 🙈'],
       gameFocus: ['It\'s focus time. Let\'s play on your break 📚'],
       welcomeBack: ['You\'re back! I missed you 🐾', 'Welcome back! Took a little break?'],
+      unlock: ['Your focus unlocked the {item}! Put it on me in Settings → Pet ✨'],
+      tips: [
+        '💡 Rub me with the mouse and I\'ll love it!',
+        '💡 Drag me past a screen edge. I\'ll just peek out and stay quiet.',
+        '💡 Right-click me to open the menu.',
+        '💡 Bored? Click me and choose 🎮 Play. Let\'s do hide and seek!',
+        '💡 Add things you want to hear in Settings → Bubbles and I\'ll say them.',
+        '💡 Focusing with the pomodoro unlocks accessories. The first one takes 25 minutes!',
+        '💡 Add your own voice in Settings → Sounds and I can play it.',
+        '💡 Need a break from me? Click me and choose "Hide for 1 hour".',
+      ],
     },
   };
 
@@ -120,7 +142,14 @@
     return r2 < 0.75 ? 'stretch' : 'water';
   }
 
-  const api = { LINES, nameCall, fill, pickLine, categoryFor };
+  // 하루에 하나씩 알려 줄 것: 몇 번째를 말할지 (오늘 이미 했거나 다 했으면 null)
+  function tipIndex(done, lastDay, today, total) {
+    const n = Number.isInteger(done) && done >= 0 ? done : 0;
+    if (n >= total || lastDay === today) return null;
+    return n;
+  }
+
+  const api = { LINES, nameCall, fill, pickLine, categoryFor, tipIndex };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Lines = api;
 })(typeof window !== 'undefined' ? window : globalThis);

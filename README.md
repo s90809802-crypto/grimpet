@@ -11,9 +11,12 @@
 
 | 내 컴퓨터 | 받을 파일 |
 | --- | --- |
-| 맥 (애플 칩·인텔 모두) | `GrimPet-…-mac.dmg` |
+| 맥, 애플 칩 (2020년 말 이후 나온 맥 대부분) | `GrimPet-…-mac-arm64.dmg` |
+| 맥, 인텔 칩 | `GrimPet-…-mac-x64.dmg` |
 | 윈도우 10·11 | `GrimPet-…-windows-setup.exe` |
 | 윈도우, 설치 없이 쓰기 | `GrimPet-…-windows-portable.exe` |
+
+내 맥이 어느 쪽인지 모르겠다면: 화면 왼쪽 위 사과 그림 → **이 Mac에 관하여**에서 '칩'에 Apple이라고 나오면 애플 칩, '프로세서'에 Intel이라고 나오면 인텔이에요.
 
 ## 처음 켤 때 보안 경고가 떠요
 
@@ -37,6 +40,10 @@
 - **뽀모도로**: 반복 횟수·집중·휴식 시간을 정하고, 잠시 멈출 수 있어요. 오늘 집중한 시간도 기록돼요.
 - **말풍선**: 응원과 쉬는 시간 알림. 빈도와 조용한 시간을 정하고, 듣고 싶은 말을 직접 넣을 수 있어요.
 - **내 소리**: 음성 메모나 mp3를 넣고 언제 울릴지 골라요.
+- **펫 보관함**: 펫을 8마리까지 만들어 두고 눌러서 바꿔요. 펫 하나를 파일로 만들어 친구에게 나눠 줄 수도 있어요.
+- **움직이는 그림**: 움직이는 그림 파일(GIF)을 움직임 그대로 펫으로 쓸 수 있어요.
+- **꾸미기**: 집중한 시간이 쌓이면 리본·모자·왕관 같은 꾸미기가 하나씩 열려요. 그림 위에 얹기만 하고 그림 색은 건드리지 않아요.
+- **놀이**: 별 받기, 숨바꼭질, 가위바위보.
 - **화면 느낌 네 가지**, 글자 크기, 한국어·영어.
 - 전체 화면·발표·줌 회의 중에는 알아서 숨어요.
 - 설정·그림·소리를 파일 하나로 **백업**할 수 있어요.
@@ -69,13 +76,13 @@
 
 **Grim Pet** turns your own drawing into a desktop pet for macOS and Windows. ("Grim" is Korean for "drawing".) This is a **beta**.
 
-**Download:** [latest release](https://github.com/s90809802-crypto/grimpet/releases/latest) — `…-mac.dmg` (Apple silicon and Intel), `…-windows-setup.exe`, or `…-windows-portable.exe` (no install).
+**Download:** [latest release](https://github.com/s90809802-crypto/grimpet/releases/latest) — `…-mac-arm64.dmg` (Apple silicon), `…-mac-x64.dmg` (Intel Mac), `…-windows-setup.exe`, or `…-windows-portable.exe` (no install).
 
 **First launch warning.** Grim Pet isn't notarized or code-signed yet, so you'll see a warning once.
 - macOS: open the app, click **Done** on the warning, then go to **System Settings → Privacy & Security** and click **Open Anyway**.
 - Windows: on the "Windows protected your PC" screen click **More info**, then **Run anyway**.
 
-**Features:** your drawing as the pet (background removal, colours untouched, optional walk/focus/sleep/happy frames), edge-to-edge walking and multi-monitor dragging, countdowns, pomodoro with pause and a focus record, speech bubbles with quiet hours and your own lines, custom sounds, edge peeking, mini-games (star catch, hide and seek, rock paper scissors), four looks, text size, Korean and English, auto-hide during full screen, presentations and Zoom meetings, and one-file backup.
+**Features:** your drawing as the pet (background removal, colours untouched, optional walk/focus/sleep/happy frames), edge-to-edge walking and multi-monitor dragging, countdowns, pomodoro with pause and a focus record, speech bubbles with quiet hours and your own lines, custom sounds, edge peeking, a wardrobe of up to 8 pets, sharing a pet as one file, animated GIF pets, accessories earned by focus time, mini-games (star catch, hide and seek, rock paper scissors), four looks, text size, Korean and English, auto-hide during full screen, presentations and Zoom meetings, and one-file backup.
 
 **Privacy:** drawings, sounds and settings stay on your computer. The only network request is the update check. See [PRIVACY.md](PRIVACY.md).
 

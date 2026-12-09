@@ -3,7 +3,7 @@ import { createPet, IMAGE_STATES } from './pet.js';
 import { prepareImage } from './imageprep.js';
 import { createGames } from './games.js';
 
-const { Geometry: G, I18n, Lines: L, Prefs: PF, Stats: ST, Pomodoro: P, Sounds: SD, Themes: TH } = window;
+const { Geometry: G, I18n, Lines: L, Prefs: PF, Stats: ST, Pomodoro: P, Sounds: SD, Themes: TH, Rewards: RW, Pets: PT } = window;
 const $ = (id) => document.getElementById(id);
 const query = new URLSearchParams(location.search);
 const now = () => (query.get('now') ? new Date(query.get('now')) : new Date());
@@ -24,6 +24,7 @@ function fallbackBridge() {
     set: (k, v) => { settings[k] = v; stateCb({ settings: { ...settings }, lang: settings.lang || 'ko', displays: [{ id: 1, bounds: wa, workArea: wa }], onBattery: false }); },
     onState: (cb) => { stateCb = cb; }, onCommand: noop,
     blur: noop, reload: () => location.reload(), notify: noop, ready: noop, moveTo: noop, setClickThrough: noop, focus: noop, status: noop, menu: noop, hide: noop, snooze: noop, open: noop, log: noop,
+    switchPet: async () => ({}), dropPet: async () => true, exportPet: async () => ({ status: 'ok' }), importPet: async () => ({ status: 'canceled' }),
     checkUpdate: async () => ({ status: 'latest' }), pickImage: async () => null, saveImage: async () => true, clearImage: async () => true,
     pickSounds: async () => [], loadSound: async () => null, deleteSound: async () => true,
     exportBackup: async () => ({ status: 'ok' }), importBackup: async () => ({ status: 'canceled' }), reset: async () => false,
@@ -54,6 +55,16 @@ let prefs = PF.normalizePrefs(store.get('prefs', null));
 prefs.sounds = prefs.sounds.map((x) => SD.normalizeSound(x)).filter((x) => x.id).slice(0, 30);
 const savePrefs = () => store.set('prefs', prefs);
 let focusLog = ST.clean(store.get('focusLog', {}));
+// 지금까지 집중한 시간(초). 꾸미기를 여는 데 쓴다
+let focusTotal = query.has('focusMin') ? Number(query.get('focusMin')) * 60 : store.get('focusTotal', null);
+if (!Number.isFinite(focusTotal) || focusTotal < 0) { focusTotal = Object.values(focusLog).reduce((a, b) => a + b, 0); store.set('focusTotal', focusTotal); }
+// 펫 보관함: 펫마다 이름·보는 쪽·꾸미기를 따로 기억한다
+const firstPets = store.get('pets', null) === null;
+let { pets, current: petId } = PT.normalize(store.get('pets', null), store.get('petId', null));
+if (firstPets) pets[0].face = prefs.face; // 예전 설정 옮기기
+const curPet = () => pets.find((p) => p.id === petId) || pets[0];
+const savePets = () => { store.set('pets', pets); store.set('petId', petId); };
+if (firstPets) savePets();
 // 지난 날의 "오늘 한 말" 기록은 지운다
 try { for (const k of Object.keys(localStorage)) if (k.startsWith('used-') && k !== `used-${PF.dayKey(now())}`) localStorage.removeItem(k); } catch { /* 무시 */ }
 
@@ -62,12 +73,18 @@ const pet = createPet($('petbox'));
 let images = { ...(init.images || {}) };
 let petRect = { left: 0, top: 0, right: 0, bottom: 0 };
 function refreshRect() { petRect = pet.rect(); }
+function applyPetLook() {
+  pet.setFace(curPet().face);
+  const lk = RW.cleanLook(curPet().look, focusTotal);
+  const item = RW.byId(lk.acc);
+  pet.setLook(item ? { icon: item.icon, x: lk.x, y: lk.y, s: lk.s } : null);
+}
 function applyLook() {
   TH.apply(document.documentElement, settings.theme);
   document.documentElement.style.fontSize = `${13 * (settings.font || 1)}px`;
   document.documentElement.style.setProperty('--pet-opacity', String(settings.opacity || 1));
   pet.setSize(settings.size);
-  pet.setFace(prefs.face);
+  applyPetLook();
   document.documentElement.style.setProperty('--pet-h', `${pet.height}px`);
   document.documentElement.style.setProperty('--head-gap', `${Math.round(pet.height * (peek === 'bottom' ? 0.5 : 1)) + 26}px`);
   refreshRect();
@@ -216,6 +233,11 @@ function say(category, vars = {}, opts = {}) {
 function main() { return PF.mainDday(now(), prefs.ddays, prefs.mainId); }
 function speak() {
   if (!pet.hasImage) return say('placeholder');
+  // 처음 며칠은 하루에 하나씩, 숨은 기능을 알려 준다
+  const today = PF.dayKey(now());
+  const tips = (L.LINES[lang] || L.LINES.ko).tips;
+  const tipI = L.tipIndex(store.get('tipDone', 0), store.get('tipDay', ''), today, tips.length);
+  if (tipI !== null) { store.set('tipDone', tipI + 1); store.set('tipDay', today); return showBubble(tips[tipI], { ms: 10000 }); }
   const mine = PF.pickCustomLine(prefs.lines, Math.random, prefs.ownOnly);
   if (mine) return showBubble(L.fill(mine, { call: L.nameCall(userName, lang) }), { meta: { mine: true, line: mine } });
   if (prefs.ownOnly && prefs.lines.length) return undefined;
@@ -291,6 +313,7 @@ function react(action, seconds, category, vars) {
 
 // ---------- 뽀모도로 ----------
 let plan = P.clampPlan(store.get('pomoPlan', P.DEFAULT_PLAN));
+let reloading = false;
 const timer = { mode: null, plan, clock: P.startTimer(0), lastPhase: null, lastRound: 0, lastTickAt: 0, acc: 0 };
 const pomoState = () => P.timerState(timer.plan, timer.clock, Date.now()); // 진행 중인 회차는 시작할 때의 설정을 따른다
 // 앱을 껐다 켜도 하던 뽀모도로가 사라지지 않게 적어 둔다 (다시 켜면 멈춘 상태로 돌아온다)
@@ -320,8 +343,20 @@ function flushFocus() {
   if (timer.mode) saveLive();
   if (timer.acc < 1) return;
   focusLog = ST.addFocus(focusLog, now(), timer.acc);
+  const before = focusTotal;
+  focusTotal += timer.acc;
   timer.acc = 0;
   store.set('focusLog', focusLog);
+  store.set('focusTotal', focusTotal);
+  const fresh = RW.newly(before, focusTotal);
+  if (fresh.length && !reloading) setTimeout(() => announceUnlock(fresh), 7000); // 다른 말풍선과 겹치지 않게 조금 뒤에
+}
+function announceUnlock(items) {
+  const item = items.map((i) => `${i.icon} ${t(`acc.${i.id}`)}`).join(', ');
+  if (!settings.visible) { const p = L.pickLine(lang, 'unlock', { vars: { item } }); if (p) bridge.notify(t('acc.title'), p.text); return; }
+  hearts();
+  say('unlock', { item }, { force: true, ms: 9000 });
+  if (isOpen('settings')) selectTab(settingsTab);
 }
 function startPomodoro(p = plan) {
   flushFocus();
@@ -412,7 +447,6 @@ function tickTimer() {
   if (isOpen('card')) $('card-timer').innerHTML = timerChip();
 }
 setInterval(tickTimer, 1000);
-let reloading = false;
 window.addEventListener('beforeunload', () => { if (!reloading) flushFocus(); });
 // 백업 불러오기·처음으로: 하던 것을 조용히 멈추고, 옛 내용이 다시 저장되지 않게 한 뒤 화면을 새로 읽는다
 function hardReload(fill) {
@@ -699,6 +733,24 @@ function confirmDelete(btn) { // 지우기는 두 번 눌러야 지운다
   setTimeout(() => { if (btn.isConnected && btn.dataset.armed) { delete btn.dataset.armed; btn.textContent = old; btn.classList.remove('armed'); } }, 2500);
   return false;
 }
+// 지운 직후 잠깐 "되돌리기"를 보여 준다
+let undoTimer = null;
+let undoFn = null;
+function offerUndo(text, fn) {
+  undoFn = fn;
+  $('undo-text').textContent = text;
+  show($('undo'), true);
+  clearTimeout(undoTimer);
+  undoTimer = setTimeout(() => { show($('undo'), false); undoFn = null; }, 7000);
+}
+$('undo-btn').addEventListener('click', async () => {
+  const fn = undoFn;
+  undoFn = null;
+  clearTimeout(undoTimer);
+  show($('undo'), false);
+  if (fn) await fn();
+  if (isOpen('settings')) selectTab(settingsTab);
+});
 function itemRow({ text, sub, on, onPick, onDelete, confirm = false }) {
   const row = document.createElement('div');
   row.className = `item${on ? ' on' : ''}`;
@@ -751,15 +803,21 @@ function renderCharacter() {
       const rm = document.createElement('button');
       rm.className = 'rm'; rm.textContent = '×';
       rm.setAttribute('aria-label', t('slot.remove', { slot: label }));
-      rm.addEventListener('click', async () => { await bridge.clearImage(key); delete images[key]; await pet.setImages(images); renderCharacter(); });
+      rm.addEventListener('click', async () => {
+        const old = images[key];
+        await bridge.clearImage(key); delete images[key]; await pet.setImages(images); renderCharacter();
+        offerUndo(t('undo.removed', { name: label }), async () => { if (await bridge.saveImage(key, old)) { images = { ...images, [key]: old }; await pet.setImages(images); applyLook(); } });
+      });
       b.append(rm);
     }
     return b;
   }));
   show($('img-reset'), !!images.base);
+  renderPets();
+  renderAcc();
   segSelect('c-size', settings.size, (v) => bridge.set('size', v));
   segSelect('c-opacity', settings.opacity, (v) => bridge.set('opacity', Number(v)));
-  segSelect('c-face', prefs.face, (v) => { prefs.face = v; savePrefs(); pet.setFace(v); renderCharacter(); });
+  segSelect('c-face', curPet().face, (v) => { curPet().face = v; savePets(); pet.setFace(v); renderCharacter(); });
   $('c-stay').checked = prefs.stay;
   if (document.activeElement !== $('c-name')) $('c-name').value = userName;
 }
@@ -770,16 +828,166 @@ async function pickFor(key) {
   bridge.focus();
   if (!r) return;
   if (r.error) { $('img-error').textContent = t(r.error); return; }
-  openImgEdit(key, r.dataUrl);
+  openImgEdit(key, r.dataUrl, 'settings', !!r.animated);
 }
 $('img-reset').addEventListener('click', async () => {
   if (!confirmDelete($('img-reset'))) return;
+  const old = { ...images };
   await bridge.clearImage('all');
   images = {};
   await pet.setImages(images);
   delete $('img-reset').dataset.armed;
+  await refreshThumb();
   applyI18n(); applyLook(); renderCharacter(); syncStatus();
+  offerUndo(t('undo.allRemoved'), async () => {
+    for (const [k, v] of Object.entries(old)) if (await bridge.saveImage(k, v)) images = { ...images, [k]: v };
+    await pet.setImages(images); await refreshThumb(); applyLook(); syncStatus();
+  });
 });
+
+// 펫 보관함
+async function makeThumb(url) {
+  if (!url) return '';
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const k = 64 / Math.max(img.naturalWidth, img.naturalHeight, 1);
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(img.naturalWidth * k)); c.height = Math.max(1, Math.round(img.naturalHeight * k));
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    return c.toDataURL('image/png');
+  } catch { return ''; }
+}
+async function refreshThumb() { curPet().thumb = await makeThumb(images.base); savePets(); }
+const petLabel = (p) => p.name || t('pets.unnamed');
+function renderPets() {
+  const chips = pets.map((p) => {
+    const b = document.createElement('div');
+    b.className = `pet-chip${p.id === petId ? ' on' : ''}`;
+    b.setAttribute('role', 'button');
+    b.setAttribute('aria-pressed', p.id === petId ? 'true' : 'false');
+    b.tabIndex = 0;
+    b.title = petLabel(p);
+    const i = document.createElement('i');
+    if (p.thumb) i.style.backgroundImage = `url(${p.thumb})`; else i.textContent = '🖼️';
+    const sp = document.createElement('span');
+    sp.textContent = petLabel(p);
+    b.append(i, sp);
+    b.addEventListener('click', (e) => { if (!e.target.closest('.rm')) switchPet(p.id).then(() => renderCharacter()); });
+    b.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); switchPet(p.id).then(() => renderCharacter()); } });
+    if (pets.length > 1) {
+      const rm = document.createElement('button');
+      rm.className = 'rm'; rm.textContent = '×';
+      rm.setAttribute('aria-label', t('pets.remove', { name: petLabel(p) }));
+      rm.addEventListener('click', () => { if (confirmDelete(rm)) removePet(p.id); });
+      b.append(rm);
+    }
+    return b;
+  });
+  if (PT.canAdd(pets)) {
+    const add = document.createElement('button');
+    add.className = 'pet-chip add';
+    add.innerHTML = '<i>＋</i>';
+    const sp = document.createElement('span'); sp.textContent = t('pets.new');
+    add.append(sp);
+    add.addEventListener('click', addPet);
+    chips.push(add);
+  }
+  $('pet-list').replaceChildren(...chips);
+  if (document.activeElement !== $('pet-name')) $('pet-name').value = curPet().name;
+}
+let petSwitching = false;
+async function switchPet(toId) {
+  if (toId === petId || petSwitching || !pets.some((p) => p.id === toId)) return false;
+  petSwitching = true;
+  try {
+    const res = await bridge.switchPet(petId, toId);
+    if (!res) return false;
+    petId = toId;
+    savePets();
+    images = res;
+    await pet.setImages(images);
+    applyLook(); syncStatus();
+    return true;
+  } finally { petSwitching = false; }
+}
+async function addPet() {
+  $('pet-msg').textContent = '';
+  if (!PT.canAdd(pets)) { $('pet-msg').textContent = t('pets.full'); return; }
+  const p = PT.cleanPet({ id: PT.newId() }, null);
+  pets = [...pets, p];
+  if (!(await switchPet(p.id))) pets = pets.filter((x) => x.id !== p.id);
+  savePets(); renderCharacter();
+}
+async function removePet(id) {
+  if (pets.length <= 1) return;
+  if (id === petId) { const other = pets.find((p) => p.id !== id); if (!(await switchPet(other.id))) return; }
+  await bridge.dropPet(id);
+  ({ pets, current: petId } = PT.remove(pets, petId, id));
+  savePets(); renderCharacter();
+}
+function savePetName() { curPet().name = $('pet-name').value.trim().slice(0, 12); savePets(); renderPets(); }
+$('pet-name').addEventListener('change', savePetName);
+$('pet-name').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { savePetName(); $('pet-name').blur(); } });
+$('pet-export').addEventListener('click', async () => {
+  $('pet-msg').textContent = '';
+  if (!images.base) { $('pet-msg').textContent = t('pets.exportEmpty'); return; }
+  const r = await bridge.exportPet({ name: curPet().name, face: curPet().face, look: RW.cleanLook(curPet().look) });
+  bridge.focus();
+  $('pet-msg').textContent = { ok: t('pets.exported'), empty: t('pets.exportEmpty'), fail: t('pets.exportFail') }[r.status] || '';
+});
+$('pet-import').addEventListener('click', async () => {
+  $('pet-msg').textContent = '';
+  if (!PT.canAdd(pets)) { $('pet-msg').textContent = t('pets.full'); return; }
+  const id = PT.newId();
+  const r = await bridge.importPet(petId, id);
+  bridge.focus();
+  if (r.status === 'notpet') { $('pet-msg').textContent = t('pets.notPet'); return; }
+  if (r.status === 'fail') { $('pet-msg').textContent = t('pets.importFail'); return; }
+  if (r.status !== 'ok') return;
+  pets = [...pets, PT.cleanPet({ id, name: r.meta.name, face: r.meta.face, look: r.meta.look }, null)];
+  petId = id;
+  images = r.images;
+  await pet.setImages(images);
+  await refreshThumb();
+  applyLook(); syncStatus(); renderCharacter();
+  $('pet-msg').textContent = t('pets.imported');
+});
+
+// 꾸미기
+function setLookPart(part) {
+  curPet().look = { ...RW.cleanLook(curPet().look, focusTotal), ...part };
+  savePets();
+  applyPetLook();
+}
+function renderAcc() {
+  const lk = RW.cleanLook(curPet().look, focusTotal);
+  const nx = RW.next(focusTotal);
+  $('acc-next').textContent = !pet.hasImage ? t('acc.needImage') : nx ? t('acc.next', { n: nx.leftMin }) : t('acc.all');
+  const cell = (id, icon, label, locked) => {
+    const b = document.createElement('button');
+    b.className = `acc-item${lk.acc === id ? ' on' : ''}${locked ? ' locked' : ''}`;
+    b.textContent = locked ? '🔒' : icon;
+    const sm = document.createElement('small'); sm.textContent = label;
+    b.append(sm);
+    b.title = label;
+    b.setAttribute('aria-pressed', lk.acc === id ? 'true' : 'false');
+    if (locked) b.setAttribute('aria-disabled', 'true');
+    else b.addEventListener('click', () => { setLookPart({ acc: id }); renderAcc(); });
+    return b;
+  };
+  $('acc-list').replaceChildren(
+    cell(null, '🚫', t('acc.none'), false),
+    ...RW.ITEMS.map((it) => (RW.isUnlocked(it.id, focusTotal) ? cell(it.id, it.icon, t(`acc.${it.id}`), false) : cell(it.id, it.icon, t('acc.locked', { n: it.min }), true))),
+  );
+  show($('acc-adjust'), !!lk.acc && pet.hasImage);
+  $('acc-x').value = lk.x;
+  $('acc-y').value = lk.y;
+  segSelect('acc-size', lk.s, (v) => { setLookPart({ s: Number(v) }); renderAcc(); });
+}
+$('acc-x').addEventListener('input', () => setLookPart({ x: Number($('acc-x').value) }));
+$('acc-y').addEventListener('input', () => setLookPart({ y: Number($('acc-y').value) }));
 $('c-stay').addEventListener('change', () => { prefs.stay = $('c-stay').checked; savePrefs(); if (prefs.stay && state.action === 'walk') startAction('idle', 3); syncStatus(); });
 function saveName(v) {
   userName = String(v || '').trim().slice(0, 10);
@@ -793,7 +1001,7 @@ $('c-name-save').addEventListener('click', () => {
 $('c-name').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) $('c-name-save').click(); });
 
 // 그림 다듬기 (미리 보기)
-const edit = { key: 'base', src: null, out: null, opts: { bg: 'auto', tol: 40, outline: 12 }, job: 0, from: 'settings' };
+const edit = { key: 'base', src: null, out: null, opts: { bg: 'auto', tol: 40, outline: 12 }, job: 0, from: 'settings', animated: false, anim: 'keep' };
 async function renderEdit() {
   const job = ++edit.job;
   const pv = $('imgedit-preview');
@@ -804,6 +1012,19 @@ async function renderEdit() {
   segSelect('ie-outline', edit.opts.outline, (v) => { edit.opts.outline = Number(v); renderEdit(); });
   $('ie-tol').value = edit.opts.tol;
   show($('ie-tol-row'), edit.opts.bg === 'auto');
+  // 움직이는 그림: 그대로 쓰면 다듬지 않는다
+  const keep = edit.animated && edit.anim === 'keep';
+  show($('ie-anim-row'), edit.animated);
+  show($('ie-anim-note'), keep);
+  show($('ie-tools'), !keep);
+  if (edit.animated) segSelect('ie-anim', edit.anim, (v) => { edit.anim = v; renderEdit(); });
+  if (keep) {
+    edit.out = edit.src;
+    pv.style.backgroundImage = `url(${edit.src})`;
+    pv.classList.remove('busy');
+    $('imgedit-save').disabled = false;
+    return;
+  }
   await new Promise((r) => setTimeout(r, 30)); // 화면이 먼저 바뀌게
   try {
     const out = await prepareImage(edit.src, { removeBg: edit.opts.bg === 'auto', tol: edit.opts.tol, outline: edit.opts.outline });
@@ -820,8 +1041,8 @@ async function renderEdit() {
     if (job === edit.job) pv.classList.remove('busy');
   }
 }
-function openImgEdit(key, src, from = 'settings') {
-  Object.assign(edit, { key, src, out: null, from, opts: { bg: 'auto', tol: 40, outline: 12, ...store.get('imgOpts', {}) } });
+function openImgEdit(key, src, from = 'settings', animated = false) {
+  Object.assign(edit, { key, src, out: null, from, animated, anim: 'keep', opts: { bg: 'auto', tol: 40, outline: 12, ...store.get('imgOpts', {}) } });
   $('imgedit-title').textContent = t('img.titleFor', { slot: t(`slot.${key}`) });
   $('imgedit-preview').style.backgroundImage = '';
   openPanel('imgedit');
@@ -843,6 +1064,7 @@ $('imgedit-save').addEventListener('click', async () => {
   store.set('imgOpts', edit.opts);
   images = { ...images, [edit.key]: edit.out };
   await pet.setImages(images);
+  if (edit.key === 'base') await refreshThumb();
   applyLook(); syncStatus();
   const first = edit.key === 'base';
   closePanel('imgedit');
@@ -860,11 +1082,18 @@ function renderDday() {
     rows.push(itemRow({
       text: `${e.name} · ${dateFmt(e.date)}`, sub: PF.ddayLabel(e.days), on: prefs.mainId === e.id || (list.length === 1),
       onPick: list.length > 1 ? () => { prefs.mainId = e.id; savePrefs(); renderDday(); syncStatus(); } : null,
-      confirm: true,
       onDelete: () => {
+        const item = prefs.ddays.find((x) => x.id === e.id);
+        const wasMain = prefs.mainId === e.id;
         prefs.ddays = prefs.ddays.filter((x) => x.id !== e.id);
-        if (prefs.mainId === e.id) prefs.mainId = null;
+        if (wasMain) prefs.mainId = null;
         savePrefs(); renderDday(); syncStatus();
+        offerUndo(t('undo.deleted', { name: e.name }), () => {
+          if (!item || prefs.ddays.some((x) => x.id === item.id) || prefs.ddays.length >= 30) return;
+          prefs.ddays = [...prefs.ddays, item];
+          if (wasMain) prefs.mainId = item.id;
+          savePrefs(); syncStatus();
+        });
       },
     }));
   }
@@ -907,6 +1136,13 @@ function renderBubble() {
   $('b-own').disabled = !prefs.lines.length;
   $('my-lines').replaceChildren(...prefs.lines.map((l, i) => {
     const row = itemRow({ text: `💬 ${l}`, onDelete: () => {
+      const snd = prefs.lineSounds[l];
+      offerUndo(t('undo.deleted', { name: l }), () => {
+        if (prefs.lines.includes(l) || prefs.lines.length >= 40) return;
+        prefs.lines = [...prefs.lines, l];
+        if (snd) prefs.lineSounds[l] = snd;
+        savePrefs();
+      });
       prefs.lines = prefs.lines.filter((_, j) => j !== i);
       delete prefs.lineSounds[l];
       if (!prefs.lines.length) prefs.ownOnly = false;
@@ -1180,7 +1416,7 @@ $('ob-pick').addEventListener('click', async () => {
   bridge.focus();
   $('ob-pick-error').textContent = r && r.error ? t(r.error) : '';
   if (!r || r.error) return;
-  openImgEdit('base', r.dataUrl, 'onboard');
+  openImgEdit('base', r.dataUrl, 'onboard', !!r.animated);
 });
 for (const id of ['ob-name', 'ob-dday-name']) $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) $('ob-next').click(); });
 $('ob-dday-name').addEventListener('input', () => { $('ob-dday-error').textContent = ''; });
@@ -1290,9 +1526,10 @@ pet.setPeek(peek);
 applyLook();
 if (REAL) settle(); else { pos = { x: 0, y: 0 }; }
 syncStatus();
+if (images.base && !curPet().thumb) refreshThumb();
 if (!query.has('pomoRun')) restoreLive();
 kick();
-window.__gp = { move(x) { pos.x = x; moveWindow(); refreshRect(); return { ...petRect }; }, state, timer, pet, get pos() { return pos; }, get prefs() { return prefs; }, get petRect() { return petRect; }, xRange, games: () => games, startPomodoro, openSettings, toggleCard, openOnboard, openImgEdit, say, fillCard };
+window.__gp = { move(x) { pos.x = x; moveWindow(); refreshRect(); return { ...petRect }; }, state, timer, pet, get pos() { return pos; }, get prefs() { return prefs; }, get petRect() { return petRect; }, xRange, speak, games: () => games, pets: () => ({ pets, petId }), switchPet, addPet, offerUndo, startPomodoro, openSettings, toggleCard, openOnboard, openImgEdit, say, fillCard };
 
 if (!settings.onboarded && !query.has('noob')) setTimeout(() => openOnboard(false), REAL ? 1200 : 0);
 else if (!query.has('quiet')) setTimeout(() => { if (canAutoSpeak() && !query.has('bubble')) { if (pet.hasImage) say('hello'); else say('placeholder'); nextBubbleAt = performance.now() + 120000; } fireSound('hello'); }, 1800);

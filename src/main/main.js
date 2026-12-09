@@ -9,6 +9,7 @@ const I18n = require('../shared/i18n.js');
 const G = require('../shared/geometry.js');
 const { isNewerVersion } = require('../shared/remote.js');
 const Backup = require('../shared/backup.js');
+const Pets = require('../shared/pets.js');
 
 const REPO = 's90809802-crypto/grimpet';
 const RELEASES_API = `https://api.github.com/repos/${REPO}/releases/latest`;
@@ -69,6 +70,7 @@ const userDir = () => app.getPath('userData');
 const settingsPath = () => path.join(userDir(), 'settings.json');
 const imageDir = () => path.join(userDir(), 'images');
 const soundDir = () => path.join(userDir(), 'sounds');
+const petsDir = () => path.join(userDir(), 'pets'); // 보관함: pets/<펫id>/<그림>
 const logDir = () => path.join(userDir(), 'logs');
 const lang = () => I18n.resolveLang(settings.lang, app.getLocale());
 const t = (key, vars) => I18n.t(lang(), key, vars);
@@ -170,8 +172,19 @@ function applyCapture() {
   try { win.setContentProtection(!!settings.noCapture && !SMOKE); } catch (e) { log('capture', e); }
 }
 
-function shouldShow() {
-  return settings.visible && !(settings.hideMeet && inMeeting) && !(settings.hideBusy && busy) && Date.now() >= snoozeUntil;
+// 왜 숨어 있는지: 'user' | 'snooze' | 'meet' | 'busy' | null(보이는 중)
+let showAnyway = false; // 자동으로 숨었을 때 "그냥 보이기"를 누르면 그 상황이 끝날 때까지 보인다
+function hideReason() {
+  if (!settings.visible) return 'user';
+  if (Date.now() < snoozeUntil) return 'snooze';
+  if (!showAnyway && settings.hideMeet && inMeeting) return 'meet';
+  if (!showAnyway && settings.hideBusy && busy) return 'busy';
+  return null;
+}
+function shouldShow() { return hideReason() === null; }
+function autoHideChanged() {
+  if (!inMeeting && !busy) showAnyway = false;
+  applyVisibility(); refreshTray();
 }
 function stateFor() {
   return { settings: { ...settings, visible: shouldShow() }, lang: lang(), displays: displays(), onBattery: safeOnBattery() };
@@ -229,6 +242,7 @@ function buildMenu() {
        { label: t('menu.pomoStop'), click: () => command('pomo-stop') }];
   const snoozing = Date.now() < snoozeUntil;
   return Menu.buildFromTemplate([
+    ...(['meet', 'busy'].includes(hideReason()) ? [{ label: t(`hidden.${hideReason()}`), enabled: false }, { label: t('hidden.showNow'), click: () => { showAnyway = true; applyVisibility(); refreshTray(); } }, { type: 'separator' }] : []),
     { label: status.dday ? status.dday.replace(/&/g, '&&') : t('menu.noDday'), enabled: !status.dday, click: () => command('open-settings', 'dday') },
     ...(update ? [{ label: t('menu.update', { v: update.version }), click: openDownloadPage }] : []),
     { type: 'separator' },
@@ -254,7 +268,8 @@ function buildMenu() {
 function refreshTray() {
   if (!tray) return;
   tray.setContextMenu(buildMenu());
-  tray.setToolTip(status.dday ? `${t('app.name')} · ${status.dday}` : t('app.name'));
+  const why = hideReason();
+  tray.setToolTip(why ? `${t('app.name')} · ${t(`hidden.${why}`)}` : status.dday ? `${t('app.name')} · ${status.dday}` : t('app.name'));
 }
 function createTray() {
   try {
@@ -273,8 +288,8 @@ function bringHome() {
 const SYS32 = path.join(process.env.SystemRoot || process.env.windir || 'C:\\Windows', 'System32');
 // ---------- 자동 숨김: 줌 회의, 전체 화면·발표(윈도우), 자리 비움 ----------
 function checkMeeting() {
-  if (!settings.hideMeet) { if (inMeeting) { inMeeting = false; applyVisibility(); } return; }
-  const done = (running) => { if (running !== inMeeting) { inMeeting = running; applyVisibility(); } };
+  if (!settings.hideMeet) { if (inMeeting) { inMeeting = false; autoHideChanged(); } return; }
+  const done = (running) => { if (running !== inMeeting) { inMeeting = running; autoHideChanged(); } };
   if (process.platform === 'darwin') execFile('/bin/ps', ['-axco', 'comm'], (err, out) => done(!err && /\bCptHost\b/.test(out)));
   else if (process.platform === 'win32') execFile(path.join(SYS32, 'tasklist.exe'), ['/FI', 'IMAGENAME eq CptHost.exe', '/NH'], { windowsHide: true }, (err, out) => done(!err && /CptHost\.exe/i.test(out)));
 }
@@ -300,7 +315,7 @@ function watchBusy() {
       const last = String(buf).trim().split(/\s+/).pop();
       busyRaw = last;
       const now = !SMOKE && ['2', '3', '4'].includes(last); // 전체 화면 앱, 전체 화면 게임, 발표 모드
-      if (now !== busy) { busy = now; applyVisibility(); }
+      if (now !== busy) { busy = now; autoHideChanged(); }
     });
     busyProc.on('error', (e) => { log('busy watcher', e); busyProc = null; });
     busyProc.on('exit', () => { busyProc = null; });
@@ -352,13 +367,16 @@ function heicToDataUrl(file) {
   });
 }
 // ---------- 그림 ----------
-function loadImages() {
+const IMG_EXT = ['png', 'gif']; // gif는 움직이는 그림을 그대로 쓸 때
+function readImagesFrom(dir) {
   const out = {};
-  for (const k of IMAGE_STATES) {
-    try { out[k] = `data:image/png;base64,${fs.readFileSync(path.join(imageDir(), `${k}.png`)).toString('base64')}`; } catch { /* 없음 */ }
+  for (const k of IMAGE_STATES) for (const ext of IMG_EXT) {
+    if (out[k]) break;
+    try { out[k] = `data:image/${ext};base64,${fs.readFileSync(path.join(dir, `${k}.${ext}`)).toString('base64')}`; } catch { /* 없음 */ }
   }
   return out;
 }
+const loadImages = () => readImagesFrom(imageDir());
 const IMAGE_EXTS = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', ...(process.platform === 'darwin' ? ['heic', 'heif'] : [])];
 ipcMain.handle('pet:pick-image', () => withDialog(async () => {
   const r = await dialog.showOpenDialog({ title: t('img.pickTitle'), properties: ['openFile'], filters: [{ name: t('img.filter'), extensions: IMAGE_EXTS }] });
@@ -373,22 +391,81 @@ ipcMain.handle('pet:pick-image', () => withDialog(async () => {
     }
     const mime = { jpg: 'jpeg', jpeg: 'jpeg', png: 'png', webp: 'webp', gif: 'gif', bmp: 'bmp' }[ext];
     if (!mime) return { error: 'img.errOpen' };
-    return { dataUrl: `data:image/${mime};base64,${(await fsp.readFile(file)).toString('base64')}` };
+    const buf = await fsp.readFile(file);
+    // 움직이는 그림(gif)은 10MB까지 그대로 쓸 수 있다
+    return { dataUrl: `data:image/${mime};base64,${buf.toString('base64')}`, animated: ext === 'gif' && buf.length <= 10 * 1024 * 1024 };
   } catch (e) { log('pick-image', e); return { error: 'img.errOpen' }; }
 }, null));
 ipcMain.handle('pet:save-image', (_e, state, dataUrl) => {
-  if (!IMAGE_STATES.includes(state) || typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/png;base64,') || dataUrl.length > 12e6) return false;
+  const m = typeof dataUrl === 'string' ? /^data:image\/(png|gif);base64,/.exec(dataUrl.slice(0, 30)) : null;
+  if (!IMAGE_STATES.includes(state) || !m || dataUrl.length > 15e6) return false;
   try {
     fs.mkdirSync(imageDir(), { recursive: true });
-    fs.writeFileSync(path.join(imageDir(), `${state}.png`), Buffer.from(dataUrl.split(',')[1], 'base64'));
+    for (const ext of IMG_EXT) { try { fs.unlinkSync(path.join(imageDir(), `${state}.${ext}`)); } catch { /* 없음 */ } }
+    fs.writeFileSync(path.join(imageDir(), `${state}.${m[1]}`), Buffer.from(dataUrl.slice(m[0].length), 'base64'));
     return true;
   } catch (e) { log('save-image', e); return false; }
 });
 ipcMain.handle('pet:clear-image', (_e, state) => {
   const list = state === 'all' ? IMAGE_STATES : IMAGE_STATES.includes(state) ? [state] : [];
-  for (const k of list) { try { fs.unlinkSync(path.join(imageDir(), `${k}.png`)); } catch { /* 없음 */ } }
+  for (const k of list) for (const ext of IMG_EXT) { try { fs.unlinkSync(path.join(imageDir(), `${k}.${ext}`)); } catch { /* 없음 */ } }
   return true;
 });
+
+// ---------- 펫 보관함: 지금 펫의 그림은 images/, 보관한 펫은 pets/<id>/ ----------
+async function copyImages(from, to) {
+  await fsp.rm(to, { recursive: true, force: true });
+  await fsp.mkdir(to, { recursive: true });
+  let names = [];
+  try { names = await fsp.readdir(from); } catch { /* 비어 있음 */ }
+  for (const f of names) if (okImageName(f)) await fsp.copyFile(path.join(from, f), path.join(to, f));
+}
+let petBusy = false;
+async function petJob(fn, fallback) {
+  if (petBusy) return fallback;
+  petBusy = true;
+  try { return await fn(); } catch (e) { log('pets', e); return fallback; } finally { petBusy = false; }
+}
+// 지금 펫을 보관하고(from), 다른 펫(to)을 꺼낸다. to의 그림이 없으면 빈 펫
+ipcMain.handle('pet:switch', (_e, from, to) => petJob(async () => {
+  if (!Pets.validId(from) || !Pets.validId(to) || from === to) return null;
+  await copyImages(imageDir(), path.join(petsDir(), from));
+  await copyImages(path.join(petsDir(), to), imageDir());
+  return loadImages();
+}, null));
+ipcMain.handle('pet:drop', (_e, id) => petJob(async () => {
+  if (!Pets.validId(id)) return false;
+  await fsp.rm(path.join(petsDir(), id), { recursive: true, force: true });
+  return true;
+}, false));
+ipcMain.handle('pet:export-pet', (_e, meta) => withDialog(async () => {
+  const safe = String((meta && meta.name) || 'pet').replace(/[^\p{L}\p{N} _-]/gu, '').trim() || 'pet';
+  const r = await dialog.showSaveDialog({ title: t('pets.saveTitle'), defaultPath: `${safe}.grimpet`, filters: [{ name: t('pets.filter'), extensions: ['grimpet'] }] });
+  if (r.canceled || !r.filePath) return { status: 'canceled' };
+  try {
+    const data = Backup.packPet({ ...(meta || {}), images: await readDirFiles(imageDir(), okImageName) });
+    if (!Backup.unpackPet(data)) return { status: 'empty' };
+    await fsp.writeFile(r.filePath, JSON.stringify(data));
+    return { status: 'ok' };
+  } catch (e) { log('export-pet', e); return { status: 'fail' }; }
+}, { status: 'canceled' }));
+// 받은 펫을 새 펫(to)으로 들인다. 지금 펫(from)은 보관함으로
+ipcMain.handle('pet:import-pet', (_e, from, to) => withDialog(async () => {
+  if (!Pets.validId(from) || !Pets.validId(to) || from === to) return { status: 'fail' };
+  const r = await dialog.showOpenDialog({ title: t('pets.openTitle'), properties: ['openFile'], filters: [{ name: t('pets.filter'), extensions: ['grimpet', 'json'] }] });
+  if (r.canceled || !r.filePaths[0]) return { status: 'canceled' };
+  let data = null;
+  try {
+    if ((await fsp.stat(r.filePaths[0])).size > 80 * 1024 * 1024) return { status: 'notpet' };
+    data = Backup.unpackPet(JSON.parse(await fsp.readFile(r.filePaths[0], 'utf8')));
+  } catch { data = null; }
+  if (!data) return { status: 'notpet' };
+  return petJob(async () => {
+    await copyImages(imageDir(), path.join(petsDir(), from));
+    await swapDir(imageDir(), Object.fromEntries(Object.entries(data.images).filter(([f]) => okImageName(f))));
+    return { status: 'ok', meta: { name: data.name, face: data.face, look: data.look }, images: loadImages() };
+  }, { status: 'fail' });
+}, { status: 'canceled' }));
 
 // ---------- 소리 ----------
 const SOUND_EXTS = ['mp3', 'm4a', 'aac', 'wav', 'ogg', 'oga', 'webm', 'flac'];
@@ -434,7 +511,30 @@ async function readDirFiles(dir, okName) {
   try { for (const f of await fsp.readdir(dir)) if (okName(f)) out[f] = (await fsp.readFile(path.join(dir, f))).toString('base64'); } catch { /* 폴더 없음 */ }
   return out;
 }
-const okImageName = (f) => IMAGE_STATES.some((k) => f === `${k}.png`);
+const okImageName = (f) => IMAGE_STATES.some((k) => IMG_EXT.some((ext) => f === `${k}.${ext}`));
+// 보관함 전체를 '펫id/파일' 이름으로 읽고 쓴다 (백업용)
+async function readPets() {
+  const out = {};
+  let ids = [];
+  try { ids = await fsp.readdir(petsDir()); } catch { /* 없음 */ }
+  for (const id of ids) if (Pets.validId(id)) for (const [f, b64] of Object.entries(await readDirFiles(path.join(petsDir(), id), okImageName))) out[`${id}/${f}`] = b64;
+  return out;
+}
+async function writePets(files) {
+  await fsp.rm(petsDir(), { recursive: true, force: true });
+  for (const [key, b64] of Object.entries(files || {})) {
+    const [id, f] = key.split('/');
+    if (!Pets.validId(id) || !okImageName(f)) continue;
+    await fsp.mkdir(path.join(petsDir(), id), { recursive: true });
+    await fsp.writeFile(path.join(petsDir(), id, f), Buffer.from(b64, 'base64'));
+  }
+}
+async function petsSize() {
+  let sum = 0, ids = [];
+  try { ids = await fsp.readdir(petsDir()); } catch { /* 없음 */ }
+  for (const id of ids) if (Pets.validId(id)) sum += await dirSize(path.join(petsDir(), id), okImageName);
+  return sum;
+}
 const okSoundName = (f) => { const m = /^(s[0-9a-z]{4,30})\.([a-z0-9]+)$/.exec(f); return !!m && SOUND_EXTS.includes(m[2]); };
 async function wipeDir(dir, okName) {
   try { for (const f of await fsp.readdir(dir)) if (okName(f)) await fsp.unlink(path.join(dir, f)); } catch { /* 폴더 없음 */ }
@@ -452,13 +552,13 @@ async function swapDir(dir, files) {
 }
 function afterDataChange() { saveSettingsNow(); applyAutoLaunch(); applyWorkspaces(); applyCapture(); watchBusy(); refreshTray(); }
 ipcMain.handle('pet:export', (_e, local) => withDialog(async () => {
-  if ((await dirSize(imageDir(), okImageName)) + (await dirSize(soundDir(), okSoundName)) > BACKUP_MAX) return { status: 'toobig' };
+  if ((await dirSize(imageDir(), okImageName)) + (await dirSize(soundDir(), okSoundName)) + (await petsSize()) > BACKUP_MAX) return { status: 'toobig' };
   const stamp = new Date().toISOString().slice(0, 10);
   const r = await dialog.showSaveDialog({ title: t('backup.saveTitle'), defaultPath: `grimpet-backup-${stamp}.grimpet`, filters: [{ name: t('backup.filter'), extensions: ['grimpet'] }] });
   if (r.canceled || !r.filePath) return { status: 'canceled' };
   try {
     const { pos, ...portable } = settings; // 화면 위치는 컴퓨터마다 달라서 뺀다
-    const data = Backup.pack({ appVersion: app.getVersion(), settings: portable, local, images: await readDirFiles(imageDir(), okImageName), sounds: await readDirFiles(soundDir(), okSoundName) });
+    const data = Backup.pack({ appVersion: app.getVersion(), settings: portable, local, images: await readDirFiles(imageDir(), okImageName), sounds: await readDirFiles(soundDir(), okSoundName), pets: await readPets() });
     await fsp.writeFile(r.filePath, JSON.stringify(data));
     return { status: 'ok' };
   } catch (e) { log('export', e); return { status: 'fail' }; }
@@ -478,6 +578,7 @@ ipcMain.handle('pet:import', () => withDialog(async () => {
     const images = Object.fromEntries(Object.entries(data.images).filter(([f]) => okImageName(f)));
     const sounds = Object.fromEntries(Object.entries(data.sounds).filter(([f]) => okSoundName(f)));
     await swapDir(imageDir(), images);
+    await writePets(data.pets);
     await swapDir(soundDir(), sounds);
     settings = cleanSettings({ ...data.settings, pos: settings.pos, onboarded: true });
     afterDataChange();
@@ -488,6 +589,7 @@ ipcMain.handle('pet:reset', () => withDialog(async () => {
   const ok = await dialog.showMessageBox({ type: 'warning', message: t('gen.resetConfirm'), buttons: [t('menu.resetYes'), t('common.cancel')], defaultId: 1, cancelId: 1 });
   if (ok.response !== 0) return false;
   await wipeDir(imageDir(), okImageName); await wipeDir(soundDir(), okSoundName);
+  await fsp.rm(petsDir(), { recursive: true, force: true });
   settings = { ...DEFAULTS };
   afterDataChange();
   return true;
@@ -583,6 +685,21 @@ async function finishSmoke(ready) {
         if (report.peekAfterDragOut !== null) smokeErrors.push('peek did not clear after dragging out');
         await win.webContents.executeJavaScript(`window.__gp.move(${home[0]})`);
         await wait(300);
+      }
+      // 펫 보관함: 그림을 넣고 다른 펫으로 갔다가 돌아오면 그림이 그대로 있는지 (움직이는 그림 형식 포함)
+      {
+        const PNG1 = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+        const GIF1 = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+        report.wardrobe = await win.webContents.executeJavaScript(`(async () => {
+          const a = await window.pet.saveImage('base', '${PNG1}');
+          const g = await window.pet.saveImage('happy', '${GIF1}');
+          const away = await window.pet.switchPet('p1', 'ptest1');
+          const back = await window.pet.switchPet('ptest1', 'p1');
+          await window.pet.clearImage('all');
+          const dropped = await window.pet.dropPet('ptest1');
+          return { a, g, emptyAway: !!away && !away.base, pngBack: !!(back && back.base && back.base.startsWith('data:image/png')), gifBack: !!(back && back.happy && back.happy.startsWith('data:image/gif')), dropped };
+        })()`);
+        if (Object.values(report.wardrobe).some((v) => v !== true)) smokeErrors.push(`wardrobe ${JSON.stringify(report.wardrobe)}`);
       }
       // 놀이: 별 받기를 잠깐 하고 닫기, 숨바꼭질을 시작했다 그만두면 펫이 제자리로 돌아오는지
       {

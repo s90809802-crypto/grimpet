@@ -8,6 +8,11 @@ export function createPet(root) {
   root.innerHTML = '<div class="pet-shadow"></div><div class="pet-base"></div><div class="pet-holder"><div class="pet-placeholder"><b>＋</b><span></span></div></div>';
   const holder = root.querySelector('.pet-holder');
   const placeholder = root.querySelector('.pet-placeholder');
+  const acc = document.createElement('span'); // 꾸미기 (그림 위에 얹는다. 그림 자체는 건드리지 않는다)
+  acc.className = 'pet-acc';
+  acc.hidden = true;
+  holder.append(acc);
+  let look = { icon: '', x: 50, y: 6, s: 1 };
   const imgs = {};
   let h = HEIGHTS.small;
   let facing = 0;        // -1 왼쪽으로 걷는 중, 1 오른쪽, 0 멈춤
@@ -25,7 +30,16 @@ export function createPet(root) {
       const height = ratio * h > maxW ? maxW / ratio : h; // 옆으로 긴 그림은 너비에 맞춘다
       img.style.height = `${Math.round(height)}px`;
     }
+    applyAcc();
     applyPeek();
+  }
+
+  function applyAcc() {
+    acc.hidden = !look.icon || !imgs.base;
+    acc.textContent = look.icon || '';
+    acc.style.left = `${look.x}%`;
+    acc.style.top = `${look.y}%`;
+    acc.style.fontSize = `${Math.round(h * 0.3 * look.s)}px`;
   }
 
   // 빼꼼: 그림을 가장자리 밖으로 밀고, 밖으로 나간 부분은 잘라서 머리만 보이게 한다
@@ -130,6 +144,7 @@ export function createPet(root) {
     setFacing(dir) { facing = dir; },
     setFace(v) { face = ['left', 'front', 'right'].includes(v) ? v : 'front'; },
     setSize(key) { h = HEIGHTS[key] || HEIGHTS.small; layout(); },
+    setLook(l) { look = { icon: (l && l.icon) || '', x: l ? l.x : 50, y: l ? l.y : 6, s: l ? l.s : 1 }; applyAcc(); },
     setPeek(side) { peek = ['left', 'right', 'bottom'].includes(side) ? side : null; applyPeek(); },
     get width() { return visible().offsetWidth; },
     setPlaceholderText(text) { placeholder.querySelector('span').textContent = text; },

@@ -29,13 +29,15 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
       - run: npm ci
-      - run: npx electron-builder --mac --universal --publish never
+      - run: npx electron-builder --mac --arm64 --x64 --publish never
         env: { CSC_IDENTITY_AUTO_DISCOVERY: 'false' }
       - name: Install from the dmg like a user would, then run it (Intel Mac)
-        run: bash scripts/smoke-mac.sh dist/GrimPet-*-mac.dmg "$RUNNER_TEMP/smoke-x64"
+        run: bash scripts/smoke-mac.sh dist/GrimPet-*-mac-x64.dmg "$RUNNER_TEMP/smoke-x64" x86_64
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: smoke-mac-x64, path: '${{ runner.temp }}/smoke-x64/*.*' }
+      - name: Sizes
+        run: ls -la dist/*.dmg && du -sh dist/mac*/*.app
       - uses: actions/upload-artifact@v4
         with: { name: mac, path: 'dist/*.dmg' }
 
@@ -48,7 +50,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { name: mac, path: dist }
       - name: Install from the dmg and run it (Apple silicon)
-        run: bash scripts/smoke-mac.sh dist/GrimPet-*-mac.dmg "$RUNNER_TEMP/smoke-arm64"
+        run: bash scripts/smoke-mac.sh dist/GrimPet-*-mac-arm64.dmg "$RUNNER_TEMP/smoke-arm64" arm64
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: smoke-mac-arm64, path: '${{ runner.temp }}/smoke-arm64/*.*' }
