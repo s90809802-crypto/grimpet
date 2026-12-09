@@ -30,7 +30,9 @@ jobs:
       - name: Screenshot (mac)
         if: runner.os == 'macOS'
         run: |
-          open src-tauri/target/release/bundle/macos/GrimPetProto.app
+          hdiutil attach -nobrowse -mountpoint /tmp/gpp src-tauri/target/release/bundle/dmg/*.dmg
+          ls /tmp/gpp
+          open "/tmp/gpp/GrimPetProto.app"
           sleep 8
           screencapture -x "$RUNNER_TEMP/proto-mac.png" || true
           pgrep -fl grimpet-proto || echo "not running"
