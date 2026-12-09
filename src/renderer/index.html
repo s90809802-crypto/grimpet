@@ -14,6 +14,7 @@
 <script src="../shared/pomodoro.js"></script>
 <script src="../shared/sounds.js"></script>
 <script src="../shared/imagecore.js"></script>
+<script src="../shared/games.js"></script>
 </head>
 <body>
   <div id="bubble" class="bubble panel hidden" role="status"><span id="bubble-text"></span></div>
@@ -47,6 +48,7 @@
     </div>
     <div id="card-events" class="events"></div>
     <div class="card-actions">
+      <button id="card-play" class="text-btn" data-i18n="card.play"></button>
       <button id="card-settings" class="text-btn" data-i18n="card.settings"></button>
       <button id="card-hide" class="text-btn" data-i18n="card.hide1h"></button>
       <button id="card-mute" class="text-btn"></button>
@@ -84,6 +86,44 @@
       <button id="imgedit-cancel" class="text-btn" data-i18n="common.cancel"></button>
       <button id="imgedit-save" class="text-btn primary" data-i18n="img.use"></button>
     </div>
+  </div>
+
+  <!-- 놀이 목록 -->
+  <div id="games" class="card panel dialog hidden" role="dialog" data-i18n-aria="game.title">
+    <div class="sheet-head"><b data-i18n="game.title"></b><button id="games-close" class="icon-btn" data-i18n-aria="common.close">×</button></div>
+    <div class="game-list">
+      <button id="gm-catch" class="game-tile"><i>⭐</i><span><b data-i18n="game.catch"></b><small data-i18n="game.catchDesc"></small><em id="gm-catch-best"></em></span></button>
+      <button id="gm-seek" class="game-tile"><i>👀</i><span><b data-i18n="game.seek"></b><small data-i18n="game.seekDesc"></small><em id="gm-seek-best"></em></span></button>
+      <button id="gm-rps" class="game-tile"><i>✌️</i><span><b data-i18n="game.rps"></b><small data-i18n="game.rpsDesc"></small><em id="gm-rps-best"></em></span></button>
+    </div>
+  </div>
+
+  <!-- 별 받기 -->
+  <div id="catch" class="card panel dialog game-panel hidden" role="dialog" data-i18n-aria="game.catch">
+    <div class="sheet-head"><b data-i18n="game.catch"></b><button id="catch-close" class="icon-btn" data-i18n-aria="common.close">×</button></div>
+    <div class="game-hud"><span id="catch-score"></span><span id="catch-lives"></span><span id="catch-best"></span></div>
+    <div class="catch-wrap">
+      <canvas id="catch-canvas" width="286" height="330"></canvas>
+      <div id="catch-over" class="game-over" hidden>
+        <div id="catch-result" class="game-result"></div>
+        <div class="row-btns even"><button id="catch-back" class="text-btn" data-i18n="game.list"></button><button id="catch-again" class="text-btn primary" data-i18n="game.again"></button></div>
+      </div>
+    </div>
+    <div class="sub small" data-i18n="game.catchHow"></div>
+  </div>
+
+  <!-- 가위바위보 -->
+  <div id="rps" class="card panel dialog game-panel hidden" role="dialog" data-i18n-aria="game.rps">
+    <div class="sheet-head"><b data-i18n="game.rps"></b><button id="rps-close" class="icon-btn" data-i18n-aria="common.close">×</button></div>
+    <div class="rps-board"><div><small data-i18n="rps.pet"></small><b id="rps-pet">❔</b></div><span>VS</span><div><small data-i18n="rps.me"></small><b id="rps-me"></b></div></div>
+    <div id="rps-result" class="rps-result"></div>
+    <div class="rps-hands">
+      <button data-rps="rock" data-i18n-aria="rps.rock">✊</button>
+      <button data-rps="paper" data-i18n-aria="rps.paper">✋</button>
+      <button data-rps="scissors" data-i18n-aria="rps.scissors">✌️</button>
+    </div>
+    <div id="rps-record" class="sub small"></div>
+    <div class="row-btns"><button id="rps-back" class="text-btn ghost" data-i18n="game.list"></button></div>
   </div>
 
   <!-- 첫 실행 안내 -->

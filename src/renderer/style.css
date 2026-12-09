@@ -238,3 +238,36 @@ body.away .pose-sleep, body.away .pose-idle { animation-play-state: paused; } /*
 .peek-left { transform: translateX(calc(var(--peek) * -1)) rotate(0.001rad); clip-path: inset(-30px -30px -30px var(--peek)); }
 .peek-right { transform: translateX(var(--peek)); clip-path: inset(-30px var(--peek) -30px -30px); }
 .peek-bottom { transform: translateY(calc(var(--peek) + 14px)); clip-path: inset(-30px -30px calc(var(--peek) + 14px) -30px); }
+
+/* ---------- 놀이 ---------- */
+.game-list { display: flex; flex-direction: column; gap: 7px; margin-top: 0.7rem; }
+.game-tile { display: flex; align-items: center; gap: 12px; text-align: left; border: 1.5px solid var(--line); background: var(--bg); color: var(--ink); border-radius: calc(var(--radius) * 0.8); padding: 0.65rem 0.8rem; }
+.game-tile:hover { background: var(--bg2); border-color: var(--accent); }
+.game-tile i { font-style: normal; font-size: 1.9rem; width: 2.4rem; text-align: center; flex: none; }
+.game-tile span { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.game-tile b { font-size: 1.05rem; color: var(--strong); }
+.game-tile small { font-size: 0.85rem; color: var(--ink2); line-height: 1.35; }
+.game-tile em { font-style: normal; font-size: 0.82rem; color: var(--accent); font-weight: 700; margin-top: 2px; }
+[data-theme="night"] .game-tile em { color: var(--strong); }
+.game-panel { text-align: center; }
+.game-hud { display: flex; justify-content: space-between; align-items: center; margin: 0.5rem 0 0.4rem; font-size: 0.92rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.game-hud span:last-child { color: var(--ink2); font-weight: 400; }
+.catch-wrap { position: relative; border-radius: 12px; overflow: hidden; background: linear-gradient(var(--bg2), var(--bg)); border: 1.5px solid var(--line); }
+#catch-canvas { display: block; width: 100%; height: auto; aspect-ratio: 286 / 330; cursor: none; touch-action: none; }
+.game-over { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.4rem; padding: 0 1rem; background: color-mix(in srgb, var(--bg) 88%, transparent); }
+.game-over[hidden] { display: none !important; }
+.game-result { font-size: 1.25rem; font-weight: 800; color: var(--strong); text-align: center; line-height: 1.4; }
+.rps-board { display: flex; align-items: center; justify-content: space-around; margin-top: 0.7rem; }
+.rps-board div { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 80px; }
+.rps-board small { font-size: 0.85rem; color: var(--ink2); }
+.rps-board b { font-size: 3rem; line-height: 1.2; min-height: 3.6rem; }
+.rps-board > span { font-weight: 800; color: var(--ink2); }
+.rps-result { font-size: 1.15rem; font-weight: 800; min-height: 1.6rem; margin-top: 0.2rem; color: var(--ink); }
+.rps-result.win { color: var(--ok); }
+.rps-result.lose { color: var(--danger); }
+.rps-hands { display: flex; gap: 8px; justify-content: center; margin-top: 0.6rem; }
+.rps-hands button { width: 64px; height: 64px; border-radius: 50%; border: 2px solid var(--line); background: var(--bg); font-size: 1.9rem; }
+.rps-hands button:hover { border-color: var(--accent); background: var(--bg2); transform: translateY(-2px); }
+.pet.hiding { visibility: hidden; }
+.game-over .row-btns { width: 100%; }
+.game-over .text-btn, .game-tile em, .rps-board small { white-space: nowrap; }

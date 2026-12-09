@@ -60,7 +60,7 @@ let inMeeting = false;
 let busy = false;       // 전체 화면·발표 중 (윈도우)
 let snoozeUntil = 0;
 let hideKeyOk = false;
-let status = { dday: null, pomo: 'idle', hasImage: false, stay: false }; // 화면이 알려 주는 상태 (메뉴 글자용)
+let status = { dday: null, pomo: 'idle', hasImage: false, stay: false, game: false }; // 화면이 알려 주는 상태 (메뉴 글자용)
 let quitting = false;
 let ignoring = true;   // 지금 클릭 통과 중인지
 let dialogOpen = false;
@@ -234,6 +234,9 @@ function buildMenu() {
     { type: 'separator' },
     ...(status.hasImage ? [] : [{ label: t('menu.addDrawing'), click: () => command('open-settings', 'character') }]),
     ...pomo,
+    status.game
+      ? { label: t('menu.playStop'), click: () => command('game-stop') }
+      : { label: t('menu.play'), submenu: [['catch', 'game.catch'], ['seek', 'game.seek'], ['rps', 'game.rps']].map(([k, key]) => ({ label: t(key), click: () => command('game', k) })) },
     { label: t('menu.settings'), click: () => command('open-settings') },
     { type: 'separator' },
     { label: t(settings.visible ? 'menu.hide' : 'menu.show'), accelerator: hideKeyOk ? HIDE_KEY : undefined, click: () => setVisible(!settings.visible) },
@@ -512,7 +515,7 @@ ipcMain.on('pet:focus', () => { if (win && win.isVisible()) { win.setFocusable(t
 ipcMain.on('pet:set', (_e, key, value) => { setSetting(key, value); });
 ipcMain.on('pet:status', (_e, s) => {
   if (!s || typeof s !== 'object') return;
-  status = { dday: typeof s.dday === 'string' ? s.dday.slice(0, 60) : null, pomo: ['idle', 'run', 'paused'].includes(s.pomo) ? s.pomo : 'idle', hasImage: !!s.hasImage, stay: !!s.stay };
+  status = { game: !!s.game, dday: typeof s.dday === 'string' ? s.dday.slice(0, 60) : null, pomo: ['idle', 'run', 'paused'].includes(s.pomo) ? s.pomo : 'idle', hasImage: !!s.hasImage, stay: !!s.stay };
   refreshTray();
 });
 ipcMain.on('pet:menu', () => { if (win) buildMenu().popup({ window: win }); });
@@ -580,6 +583,21 @@ async function finishSmoke(ready) {
         if (report.peekAfterDragOut !== null) smokeErrors.push('peek did not clear after dragging out');
         await win.webContents.executeJavaScript(`window.__gp.move(${home[0]})`);
         await wait(300);
+      }
+      // 놀이: 별 받기를 잠깐 하고 닫기, 숨바꼭질을 시작했다 그만두면 펫이 제자리로 돌아오는지
+      {
+        const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+        const before = win.getPosition();
+        await win.webContents.executeJavaScript("window.__gp.games().open('catch'); 0");
+        await wait(1500);
+        report.catchRunning = await win.webContents.executeJavaScript("window.__gp.games().mode === 'catch' && !document.getElementById('catch').classList.contains('hidden')");
+        await win.webContents.executeJavaScript("document.getElementById('catch-close').click(); window.__gp.games().open('seek'); 0");
+        await wait(4200);
+        report.seekMoved = JSON.stringify(win.getPosition()) !== JSON.stringify(before) || (await win.webContents.executeJavaScript("document.getElementById('petbox').classList.contains('hiding')"));
+        await win.webContents.executeJavaScript("window.__gp.games().stop(); 0");
+        await wait(500);
+        report.seekRestored = JSON.stringify(win.getPosition()) === JSON.stringify(before) && !(await win.webContents.executeJavaScript("document.getElementById('petbox').classList.contains('hiding')"));
+        if (!report.catchRunning || !report.seekRestored) smokeErrors.push(`games ${JSON.stringify({ c: report.catchRunning, m: report.seekMoved, r: report.seekRestored })}`);
       }
       // 창 닫기 단축키를 눌러도 펫이 사라지지 않는지
       win.close();

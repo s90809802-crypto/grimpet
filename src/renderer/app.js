@@ -1,6 +1,7 @@
 // 그림펫 — 화면: 펫 움직임, 말풍선, 카드, 뽀모도로, 설정, 처음 안내
 import { createPet, IMAGE_STATES } from './pet.js';
 import { prepareImage } from './imageprep.js';
+import { createGames } from './games.js';
 
 const { Geometry: G, I18n, Lines: L, Prefs: PF, Stats: ST, Pomodoro: P, Sounds: SD, Themes: TH } = window;
 const $ = (id) => document.getElementById(id);
@@ -80,6 +81,10 @@ function applyI18n() {
   $('ob-tip4').innerHTML = init.hideKey ? t('ob.tip4', { key: init.hideKey }) : '';
   show($('ob-tip4'), !!init.hideKey);
   pet.setPlaceholderText(t('placeholder.text'));
+  for (const btn of document.querySelectorAll('[data-pkey], [data-skey]')) { // 언어를 바꾸면 +/− 단추 설명도 바꾼다
+    const k = btn.dataset.pkey || btn.dataset.skey;
+    btn.setAttribute('aria-label', `${t(k === 'rounds' ? 'pomo.rounds' : k === 'focusMin' ? 'pomo.focus' : 'pomo.break')} ${btn.dataset.step > 0 ? '+' : '−'}`);
+  }
 }
 
 // ---------- 위치: 화면 끝까지 걷기, 여러 모니터 ----------
@@ -122,7 +127,10 @@ let lastSoundAt = 0;
 const soundLastAt = {};
 const startedAt = Date.now();
 async function soundUrl(s) {
-  if (!soundUrls.has(s.id)) soundUrls.set(s.id, await bridge.loadSound(s.id, s.ext));
+  if (!soundUrls.has(s.id)) {
+    soundUrls.set(s.id, await bridge.loadSound(s.id, s.ext));
+    while (soundUrls.size > 6) soundUrls.delete(soundUrls.keys().next().value); // 메모리를 아끼려고 최근 6개만 들고 있는다
+  }
   return soundUrls.get(s.id);
 }
 function stopSound() {
@@ -217,16 +225,19 @@ function speak() {
 }
 let nextBubbleAt = performance.now() + 9000; // 켜고 9초 뒤 첫 인사
 const scheduleBubble = () => { nextBubbleAt = performance.now() + PF.bubbleDelayMs(prefs.freq, Math.random); };
-const canAutoSpeak = () => settings.bubbles && !mutedToday() && !PF.inQuietHours(now(), prefs.quiet) && !anyPanelOpen() && !timer.mode && !['sleep', 'fall', 'land'].includes(state.action);
+const canAutoSpeak = () => !games.mode && settings.bubbles && !mutedToday() && !PF.inQuietHours(now(), prefs.quiet) && !anyPanelOpen() && !timer.mode && !['sleep', 'fall', 'land'].includes(state.action);
 
 // ---------- 행동 ----------
 const state = { action: 'idle', until: 0, targetX: 0, t: 0, vy: 0 };
 // 빼꼼: 화면 가장자리에 끌어다 놓으면 머리만 내밀고 가만히 있는다 ('left' | 'right' | 'bottom' | null)
 let peek = ['left', 'right', 'bottom'].includes(store.get('peek', null)) ? store.get('peek', null) : null;
-function setPeek(side, announce = false) {
+// 놀이는 아래에서 만들지만, 그 전에 마우스가 움직여도 되도록 빈 것을 먼저 둔다
+let games = { mode: null, seeking: false, onPetDown: () => false, stop() {}, open() {}, openMenu() {} };
+let petHidden = false;
+function setPeek(side, announce = false, persist = true) {
   if (side === peek) return;
   peek = side;
-  if (side) store.set('peek', side); else store.del('peek');
+  if (persist) { if (side) store.set('peek', side); else store.del('peek'); }
   pet.setPeek(side);
   applyLook();
   if (side && announce && !store.get('peekSaid', false)) { store.set('peekSaid', true); say('peek', {}, { force: true, ms: 5000 }); }
@@ -447,8 +458,8 @@ $('pomo-close').addEventListener('click', () => closePanel('pomo'));
 $('pomo-start').addEventListener('click', () => startPomodoro(draft));
 
 // ---------- 패널 열고 닫기 ----------
-const PANELS = ['card', 'pomo', 'settings', 'imgedit', 'onboard'];
-const MODALS = ['pomo', 'settings', 'imgedit', 'onboard'];
+const PANELS = ['card', 'pomo', 'settings', 'imgedit', 'onboard', 'games', 'catch', 'rps'];
+const MODALS = ['pomo', 'settings', 'imgedit', 'onboard', 'games', 'catch', 'rps'];
 const isOpen = (id) => !$(id).classList.contains('hidden');
 const anyPanelOpen = () => PANELS.some(isOpen);
 const modalOpen = () => MODALS.some(isOpen);
@@ -531,6 +542,7 @@ $('card-add-dday').addEventListener('click', () => openSettings('dday'));
 $('card-cta').addEventListener('click', () => openSettings('character'));
 $('card-update').addEventListener('click', () => bridge.open('download'));
 $('card-settings').addEventListener('click', () => openSettings());
+$('card-play').addEventListener('click', () => games.openMenu());
 $('card-hide').addEventListener('click', () => { toggleCard(false); bridge.snooze(60); });
 $('card-mute').addEventListener('click', () => {
   const was = mutedToday();
@@ -548,7 +560,7 @@ $('card-timer').addEventListener('click', (e) => {
 let lastStatus = '';
 function syncStatus() {
   const m = main();
-  const s = { dday: m ? `${m.name} ${PF.ddayLabel(m.days)}` : null, pomo: !timer.mode ? 'idle' : timer.clock.pausedAt ? 'paused' : 'run', hasImage: pet.hasImage, stay: prefs.stay };
+  const s = { game: !!games.mode, dday: m ? `${m.name} ${PF.ddayLabel(m.days)}` : null, pomo: !timer.mode ? 'idle' : timer.clock.pausedAt ? 'paused' : 'run', hasImage: pet.hasImage, stay: prefs.stay };
   const key = JSON.stringify(s);
   if (key === lastStatus) return;
   lastStatus = key;
@@ -574,7 +586,7 @@ const inRect = (x, y, r) => x >= r.left && x <= r.right && y >= r.top && y <= r.
 const pat = { dist: 0, since: 0, lastX: null, lastY: null, cooldown: 0 };
 function trackPat(x, y) {
   const ms = performance.now();
-  if (!inRect(x, y, petRect) || !pet.hasImage) { pat.lastX = null; return; }
+  if (!inRect(x, y, petRect) || !pet.hasImage || games.mode) { pat.lastX = null; return; }
   if (pat.lastX !== null) {
     if (ms - pat.since > 1500) { pat.dist = 0; pat.since = ms; }
     pat.dist += Math.hypot(x - pat.lastX, y - pat.lastY);
@@ -591,7 +603,7 @@ function trackPat(x, y) {
 
 // ---------- 마우스: 클릭 통과, 클릭, 끌기, 오른쪽 클릭 ----------
 function overInteractive(x, y) {
-  if (inRect(x, y, petRect)) return true;
+  if (!petHidden && inRect(x, y, petRect)) return true;
   for (const id of [...PANELS, 'bubble', 'pill']) {
     const el = $(id);
     if (!el.classList.contains('hidden') && inRect(x, y, el.getBoundingClientRect())) return true;
@@ -643,6 +655,7 @@ window.addEventListener('mousemove', (e) => {
 });
 document.addEventListener('mouseleave', () => { if (!drag.active) setIgnore(true); });
 window.addEventListener('mousedown', (e) => {
+  if (games.seeking) { if (e.button === 0 && !petHidden && inRect(e.clientX, e.clientY, petRect)) games.onPetDown(); return; } // 숨바꼭질: 잡기
   if (e.button !== 0 || !inRect(e.clientX, e.clientY, petRect) || modalOpen()) return;
   if (e.target.closest('.panel')) return;
   Object.assign(drag, { active: true, moved: false, sx: e.screenX, sy: e.screenY, px: pos.x, py: pos.y, heldAt: performance.now() });
@@ -1172,6 +1185,21 @@ $('ob-pick').addEventListener('click', async () => {
 for (const id of ['ob-name', 'ob-dday-name']) $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) $('ob-next').click(); });
 $('ob-dday-name').addEventListener('input', () => { $('ob-dday-error').textContent = ''; });
 
+// ---------- 놀이 ----------
+games = createGames({
+  $, t, store, say, react, hearts, fireSound, isOpen, openPanel, closePanel, closeAll,
+  focus: () => bridge.focus(),
+  images: () => images,
+  focusing: () => timer.mode === 'focus' && !timer.clock.pausedAt,
+  xRange, floor, wa: () => wa, pos: () => ({ ...pos }),
+  topY: () => wa.y - (size.h - (pet.height + 26)),
+  getPeek: () => peek,
+  setPeek: (side, persist) => { setPeek(side, false, persist); refreshRect(); },
+  placeAt: (x, y) => { pos.x = x; pos.y = y; moveWindow(); refreshRect(); },
+  petVisible: (v) => { petHidden = !v; $('petbox').classList.toggle('hiding', !v); if (!v) hideBubble(); refreshRect(); },
+  status: () => { lastStatus = ''; syncStatus(); },
+});
+
 // ---------- 메인에서 오는 소식 ----------
 bridge.onState((s) => {
   const before = { lang, size: settings.size, wasVisible: settings.visible };
@@ -1189,7 +1217,8 @@ bridge.onState((s) => {
   }
   applyLook();
   if (isOpen('settings')) selectTab(settingsTab);
-  if (!drag.active && !['fall'].includes(state.action)) settle();
+  if (!settings.visible && games.mode) games.stop();
+  if (!drag.active && !games.seeking && !['fall'].includes(state.action)) settle();
   if (!settings.visible) { stopSound(); hideBubble(); endDrag(false); }
   if (settings.visible && !before.wasVisible) { state.until = 0; nextBubbleAt = Math.max(nextBubbleAt, performance.now() + 4000); }
   syncStatus();
@@ -1201,8 +1230,14 @@ bridge.onCommand((name, arg) => {
   else if (name === 'pomo-toggle') togglePause();
   else if (name === 'pomo-stop') stopPomodoro();
   else if (name === 'toggle-stay') { prefs.stay = !prefs.stay; savePrefs(); if (prefs.stay && state.action === 'walk') startAction('idle', 3); if (isOpen('settings')) selectTab(settingsTab); syncStatus(); }
-  else if (name === 'home') { setPeek(null); pos = { ...arg }; settle(); startAction('happy', 2); }
-  else if (name === 'away') { away = !!arg; state.until = 0; document.body.classList.toggle('away', away && !timer.mode); }
+  else if (name === 'game') games.open(arg);
+  else if (name === 'game-stop') games.stop();
+  else if (name === 'home') { games.stop(true); setPeek(null); pos = { ...arg }; settle(); startAction('happy', 2); }
+  else if (name === 'away') {
+    const back = away && !arg;
+    away = !!arg; state.until = 0; document.body.classList.toggle('away', away && !timer.mode);
+    if (back && pet.hasImage && canAutoSpeak() && Math.random() < 0.6) say('welcomeBack'); // 자리에 돌아오면 반겨 준다
+  }
   else if (name === 'update') { update = arg; if (isOpen('card')) fillCard(); if (store.get('updateSaid', '') !== arg.version) { store.set('updateSaid', arg.version); say('update', {}, { force: true }); } }
   else if (name === 'suspend') { flushFocus(); }
   kick();
@@ -1228,7 +1263,8 @@ function frame(nowMs) {
   state.t += dt;
 
   const blocked = anyPanelOpen();
-  if (!(drag.active && drag.moved)) {
+  if (games.seeking) { if (state.action !== 'idle') startAction('idle', 60); } // 숨바꼭질 중엔 놀이가 펫을 움직인다
+  else if (!(drag.active && drag.moved)) {
     if (state.action === 'fall') updateFall(dt);
     else if (blocked) { // 카드나 창이 열려 있으면 돌아다니지 않고 기다린다
       if (state.action === 'walk') startAction('idle', 2);
@@ -1256,7 +1292,7 @@ if (REAL) settle(); else { pos = { x: 0, y: 0 }; }
 syncStatus();
 if (!query.has('pomoRun')) restoreLive();
 kick();
-window.__gp = { move(x) { pos.x = x; moveWindow(); refreshRect(); return { ...petRect }; }, state, timer, pet, get pos() { return pos; }, get prefs() { return prefs; }, get petRect() { return petRect; }, xRange, startPomodoro, openSettings, toggleCard, openOnboard, openImgEdit, say, fillCard };
+window.__gp = { move(x) { pos.x = x; moveWindow(); refreshRect(); return { ...petRect }; }, state, timer, pet, get pos() { return pos; }, get prefs() { return prefs; }, get petRect() { return petRect; }, xRange, games: () => games, startPomodoro, openSettings, toggleCard, openOnboard, openImgEdit, say, fillCard };
 
 if (!settings.onboarded && !query.has('noob')) setTimeout(() => openOnboard(false), REAL ? 1200 : 0);
 else if (!query.has('quiet')) setTimeout(() => { if (canAutoSpeak() && !query.has('bubble')) { if (pet.hasImage) say('hello'); else say('placeholder'); nextBubbleAt = performance.now() + 120000; } fireSound('hello'); }, 1800);
@@ -1268,6 +1304,7 @@ if (query.get('settings')) openSettings(query.get('settings'));
 if (query.get('pomo')) openPomo();
 if (query.get('pomoRun')) { startPomodoro({ rounds: 4, focusMin: 25, breakMin: 5 }); hideBubble(); if (query.get('pomoRun') === 'break') timer.clock.startedAt -= 26 * 60e3; }
 if (query.get('hearts')) setTimeout(hearts, 300);
+if (query.get('game')) games.open(query.get('game'));
 if (store.get('justImported', '')) { store.del('justImported'); setTimeout(() => { openSettings('general'); $('g-backup-msg').textContent = t('gen.imported'); }, 600); }
 window.__ready = true;
 bridge.ready();

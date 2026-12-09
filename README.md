@@ -40,6 +40,8 @@
 - **화면 느낌 네 가지**, 글자 크기, 한국어·영어.
 - 전체 화면·발표·줌 회의 중에는 알아서 숨어요.
 - 설정·그림·소리를 파일 하나로 **백업**할 수 있어요.
+- **가장자리 빼꼼**: 화면 가장자리 밖으로 끌어다 놓으면 머리만 내밀고 조용히 있어요.
+- **놀이**: 별 받기, 숨바꼭질(화면 가장자리에서 빼꼼 나오는 펫 잡기), 가위바위보. 집중 시간에는 쉬고, 쉬는 시간에 할 수 있어요.
 
 ## 쓰는 법
 
@@ -73,7 +75,7 @@
 - macOS: open the app, click **Done** on the warning, then go to **System Settings → Privacy & Security** and click **Open Anyway**.
 - Windows: on the "Windows protected your PC" screen click **More info**, then **Run anyway**.
 
-**Features:** your drawing as the pet (background removal, colours untouched, optional walk/focus/sleep/happy frames), edge-to-edge walking and multi-monitor dragging, countdowns, pomodoro with pause and a focus record, speech bubbles with quiet hours and your own lines, custom sounds, four looks, text size, Korean and English, auto-hide during full screen, presentations and Zoom meetings, and one-file backup.
+**Features:** your drawing as the pet (background removal, colours untouched, optional walk/focus/sleep/happy frames), edge-to-edge walking and multi-monitor dragging, countdowns, pomodoro with pause and a focus record, speech bubbles with quiet hours and your own lines, custom sounds, edge peeking, mini-games (star catch, hide and seek, rock paper scissors), four looks, text size, Korean and English, auto-hide during full screen, presentations and Zoom meetings, and one-file backup.
 
 **Privacy:** drawings, sounds and settings stay on your computer. The only network request is the update check. See [PRIVACY.md](PRIVACY.md).
 
