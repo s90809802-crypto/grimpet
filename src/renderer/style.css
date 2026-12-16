@@ -298,3 +298,22 @@ body.away .pose-sleep, body.away .pose-idle { animation-play-state: paused; } /*
 .acc-item.locked { opacity: 0.55; cursor: default; filter: grayscale(1); }
 .pet-acc { position: absolute; translate: -50% -50%; line-height: 1; pointer-events: none; font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif; }
 #acc-adjust .seg { margin-top: 0.5rem; }
+
+/* ---------- 목소리 물약 ---------- */
+.pill.potion { background: #7F77DD; color: #fff; }
+.potion-field { width: 100%; box-sizing: border-box; margin-top: 0.7rem; }
+.potion-vol button { min-width: 0; }
+.potion-bottle { position: absolute; left: 0; top: 0; font-size: 34px; line-height: 1; pointer-events: none; z-index: 3; translate: -50% -50%; }
+.potion-bottle.drink { animation: potion-drink 1.3s ease-in-out forwards; }
+@keyframes potion-drink {
+  0% { transform: translate(-70px, 10px) rotate(0); opacity: 0; }
+  15% { opacity: 1; }
+  55% { transform: translate(-18px, -4px) rotate(-35deg); }
+  85% { transform: translate(-10px, -6px) rotate(-115deg); opacity: 1; }
+  100% { transform: translate(-10px, -6px) rotate(-115deg); opacity: 0; }
+}
+.mouth-dot { position: absolute; left: 0; top: 0; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; background: #E24B4A; border: 2px solid #fff; box-shadow: 0 0 0 2px #E24B4A; pointer-events: none; z-index: 3; }
+.pet.gulp { animation: potion-gulp 0.45s ease 3; }
+@keyframes potion-gulp { 50% { transform: translateY(-8px) scale(1.05, 0.95); } }
+.pet.shouting { animation: potion-shout 0.5s ease; }
+@keyframes potion-shout { 30% { transform: scale(1.07, 0.93); } 60% { transform: scale(0.97, 1.04); } }

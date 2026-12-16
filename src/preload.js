@@ -32,5 +32,7 @@ contextBridge.exposeInMainWorld('pet', {
   importBackup: () => ipcRenderer.invoke('pet:import'),
   reset: () => ipcRenderer.invoke('pet:reset'),
   onState: (cb) => ipcRenderer.on('pet:state', (_e, s) => cb(s)),
+  shout: (s) => ipcRenderer.send('pet:shout', s),
+  potionEnd: () => ipcRenderer.send('pet:potion-end'),
   onCommand: (cb) => ipcRenderer.on('pet:command', (_e, name, arg) => cb(name, arg)),
 });

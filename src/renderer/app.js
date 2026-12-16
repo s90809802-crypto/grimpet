@@ -3,7 +3,7 @@ import { createPet, IMAGE_STATES } from './pet.js';
 import { prepareImage } from './imageprep.js';
 import { createGames } from './games.js';
 
-const { Geometry: G, I18n, Lines: L, Prefs: PF, Stats: ST, Pomodoro: P, Sounds: SD, Themes: TH, Rewards: RW, Pets: PT } = window;
+const { Geometry: G, I18n, Lines: L, Prefs: PF, Stats: ST, Pomodoro: P, Sounds: SD, Themes: TH, Rewards: RW, Pets: PT, Potion: PO } = window;
 const $ = (id) => document.getElementById(id);
 const query = new URLSearchParams(location.search);
 const now = () => (query.get('now') ? new Date(query.get('now')) : new Date());
@@ -24,6 +24,7 @@ function fallbackBridge() {
     set: (k, v) => { settings[k] = v; stateCb({ settings: { ...settings }, lang: settings.lang || 'ko', displays: [{ id: 1, bounds: wa, workArea: wa }], onBattery: false }); },
     onState: (cb) => { stateCb = cb; }, onCommand: noop,
     blur: noop, reload: () => location.reload(), notify: noop, ready: noop, moveTo: noop, setClickThrough: noop, focus: noop, status: noop, menu: noop, hide: noop, snooze: noop, open: noop, log: noop,
+    shout: () => {}, potionEnd: () => {},
     switchPet: async () => ({}), dropPet: async () => true, exportPet: async () => ({ status: 'ok' }), importPet: async () => ({ status: 'canceled' }),
     checkUpdate: async () => ({ status: 'latest' }), pickImage: async () => null, saveImage: async () => true, clearImage: async () => true,
     pickSounds: async () => [], loadSound: async () => null, deleteSound: async () => true,
@@ -492,14 +493,15 @@ $('pomo-close').addEventListener('click', () => closePanel('pomo'));
 $('pomo-start').addEventListener('click', () => startPomodoro(draft));
 
 // ---------- 패널 열고 닫기 ----------
-const PANELS = ['card', 'pomo', 'settings', 'imgedit', 'onboard', 'games', 'catch', 'rps'];
-const MODALS = ['pomo', 'settings', 'imgedit', 'onboard', 'games', 'catch', 'rps'];
+const PANELS = ['card', 'pomo', 'settings', 'imgedit', 'onboard', 'games', 'catch', 'rps', 'potion'];
+const MODALS = ['pomo', 'settings', 'imgedit', 'onboard', 'games', 'catch', 'rps', 'potion'];
 const isOpen = (id) => !$(id).classList.contains('hidden');
 const anyPanelOpen = () => PANELS.some(isOpen);
 const modalOpen = () => MODALS.some(isOpen);
 function openPanel(id) {
   hideBubble();
   for (const p of PANELS) if (p !== id) $(p).classList.add('hidden');
+  if (id !== 'potion') show($('mouth-dot'), false);
   $(id).classList.remove('hidden');
   $(id).scrollTop = 0;
   setIgnore(false);
@@ -507,7 +509,7 @@ function openPanel(id) {
 }
 function releaseFocus() { if (!anyPanelOpen() && !drag.active) bridge.blur(); } // 창을 다 닫으면 키보드를 원래 쓰던 앱에 돌려준다
 function closePanel(id) { $(id).classList.add('hidden'); clearTimeout(cardTimer); releaseFocus(); }
-function closeAll() { for (const p of PANELS) if (!(p === 'onboard' && !settings.onboarded)) $(p).classList.add('hidden'); clearTimeout(cardTimer); releaseFocus(); }
+function closeAll() { show($('mouth-dot'), false); for (const p of PANELS) if (!(p === 'onboard' && !settings.onboarded)) $(p).classList.add('hidden'); clearTimeout(cardTimer); releaseFocus(); }
 window.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
   if (isOpen('imgedit')) return closeImgEdit();
@@ -577,6 +579,7 @@ $('card-cta').addEventListener('click', () => openSettings('character'));
 $('card-update').addEventListener('click', () => bridge.open('download'));
 $('card-settings').addEventListener('click', () => openSettings());
 $('card-play').addEventListener('click', () => games.openMenu());
+$('card-potion').addEventListener('click', () => (potion.on ? openPotion() : feedPotion()));
 $('card-hide').addEventListener('click', () => { toggleCard(false); bridge.snooze(60); });
 $('card-mute').addEventListener('click', () => {
   const was = mutedToday();
@@ -594,7 +597,7 @@ $('card-timer').addEventListener('click', (e) => {
 let lastStatus = '';
 function syncStatus() {
   const m = main();
-  const s = { game: !!games.mode, dday: m ? `${m.name} ${PF.ddayLabel(m.days)}` : null, pomo: !timer.mode ? 'idle' : timer.clock.pausedAt ? 'paused' : 'run', hasImage: pet.hasImage, stay: prefs.stay };
+  const s = { game: !!games.mode, dday: m ? `${m.name} ${PF.ddayLabel(m.days)}` : null, pomo: !timer.mode ? 'idle' : timer.clock.pausedAt ? 'paused' : 'run', hasImage: pet.hasImage, stay: prefs.stay, potion: potion.on };
   const key = JSON.stringify(s);
   if (key === lastStatus) return;
   lastStatus = key;
@@ -638,7 +641,7 @@ function trackPat(x, y) {
 // ---------- 마우스: 클릭 통과, 클릭, 끌기, 오른쪽 클릭 ----------
 function overInteractive(x, y) {
   if (!petHidden && inRect(x, y, petRect)) return true;
-  for (const id of [...PANELS, 'bubble', 'pill']) {
+  for (const id of [...PANELS, 'bubble', 'pill', 'ppill']) {
     const el = $(id);
     if (!el.classList.contains('hidden') && inRect(x, y, el.getBoundingClientRect())) return true;
   }
@@ -1460,6 +1463,107 @@ bridge.onState((s) => {
   syncStatus();
   kick();
 });
+// ---------- 목소리 물약: 먹이면 5분 동안 정한 말이 입에서 글자가 되어 화면 전체로 튀어나온다 ----------
+const potion = { on: false, text: '', vol: 3, endAt: 0, timer: null, clock: null, feeding: false };
+let mouthMap = store.get('mouth', {});
+if (!mouthMap || typeof mouthMap !== 'object') mouthMap = {};
+const mouthPct = () => (Number.isFinite(mouthMap[petId]) ? mouthMap[petId] : 45);
+function mouthPoint() {
+  refreshRect();
+  const r = petRect;
+  return { x: (r.left + r.right) / 2, y: r.top + ((r.bottom - r.top) * mouthPct()) / 100 };
+}
+function placeDot(el) { const m = mouthPoint(); el.style.left = `${m.x}px`; el.style.top = `${m.y}px`; }
+function feedPotion() {
+  if (potion.feeding) return;
+  if (games.mode) games.stop(true);
+  closeAll();
+  potion.feeding = true;
+  startAction('idle', 4);
+  const b = $('potion-bottle');
+  placeDot(b);
+  show(b, true);
+  b.classList.remove('drink'); void b.offsetWidth; b.classList.add('drink');
+  setTimeout(() => {
+    show(b, false); b.classList.remove('drink');
+    const box = $('petbox');
+    box.classList.add('gulp');
+    setTimeout(() => { box.classList.remove('gulp'); hearts(); potion.feeding = false; openPotion(); }, 1400);
+  }, 1300);
+}
+function renderPotionVol() {
+  segSelect('potion-vol', potion.vol, (v) => { potion.vol = PO.cleanVol(v); store.set('potionVol', potion.vol); renderPotionVol(); });
+  $('potion-vol-name').textContent = t(`potion.v${potion.vol}`);
+}
+function openPotion() {
+  openPanel('potion');
+  $('potion-text').value = potion.text || store.get('potionText', '');
+  $('potion-err').textContent = '';
+  potion.vol = PO.cleanVol(potion.on ? potion.vol : store.get('potionVol', 3));
+  renderPotionVol();
+  $('potion-mouth').value = mouthPct();
+  placeDot($('mouth-dot')); show($('mouth-dot'), true);
+  setTimeout(() => $('potion-text').focus(), 30);
+}
+function closePotionPanel() { show($('mouth-dot'), false); closePanel('potion'); }
+function startPotion(text, vol) {
+  const clean = PO.cleanText(text);
+  if (!clean) return false;
+  potion.text = clean; potion.vol = PO.cleanVol(vol);
+  if (!potion.on || potion.endAt <= Date.now()) potion.endAt = Date.now() + PO.DURATION;
+  potion.on = true;
+  store.set('potionText', clean); store.set('potionVol', potion.vol);
+  store.set('potion', { text: clean, vol: potion.vol, endAt: potion.endAt });
+  clearInterval(potion.timer); clearInterval(potion.clock);
+  potion.timer = setInterval(shoutOnce, PO.EVERY);
+  potion.clock = setInterval(tickPotion, 500);
+  tickPotion(); setTimeout(shoutOnce, 300);
+  syncStatus();
+  return true;
+}
+function shoutOnce() {
+  if (!potion.on || !settings.visible || isOpen('potion') || potion.feeding) return;
+  const m = mouthPoint();
+  bridge.shout({ x: pos.x + m.x, y: pos.y + m.y, text: potion.text, vol: potion.vol });
+  const box = $('petbox');
+  box.classList.remove('shouting'); void box.offsetWidth; box.classList.add('shouting');
+}
+function tickPotion() {
+  const left = PO.left(potion.endAt, Date.now());
+  if (left <= 0) return stopPotion(true);
+  const pp = $('ppill');
+  $('ppill-text').textContent = t('potion.left', { t: PO.clock(left) });
+  pp.classList.remove('hidden');
+  pp.style.bottom = $('pill').classList.contains('hidden') ? '' : 'calc(var(--head-gap, 150px) + 46px)';
+  return undefined;
+}
+function stopPotion(natural) {
+  const was = potion.on;
+  potion.on = false;
+  clearInterval(potion.timer); clearInterval(potion.clock);
+  store.del('potion');
+  $('ppill').classList.add('hidden');
+  bridge.potionEnd();
+  syncStatus();
+  if (natural && was) showBubble(t('potion.end'), { force: true });
+}
+$('potion-go').addEventListener('click', () => {
+  if (!PO.cleanText($('potion-text').value)) { $('potion-err').textContent = t('potion.empty'); $('potion-text').focus(); return; }
+  startPotion($('potion-text').value, potion.vol);
+  closePotionPanel();
+});
+$('potion-text').addEventListener('input', () => { $('potion-err').textContent = ''; });
+$('potion-text').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) $('potion-go').click(); });
+$('potion-cancel').addEventListener('click', closePotionPanel);
+$('potion-close').addEventListener('click', closePotionPanel);
+$('potion-mouth').addEventListener('input', () => { mouthMap[petId] = Number($('potion-mouth').value); store.set('mouth', mouthMap); placeDot($('mouth-dot')); });
+$('ppill-edit').addEventListener('click', openPotion);
+$('ppill-off').addEventListener('click', () => stopPotion(false));
+{
+  const saved = store.get('potion', null);
+  if (saved && Number(saved.endAt) > Date.now() && PO.cleanText(saved.text)) { potion.endAt = Number(saved.endAt); potion.on = true; startPotion(saved.text, saved.vol); }
+}
+
 bridge.onCommand((name, arg) => {
   if (name === 'open-settings') { if (settings.onboarded) openSettings(arg); }
   else if (name === 'pomo-start') startPomodoro(plan);
@@ -1468,6 +1572,8 @@ bridge.onCommand((name, arg) => {
   else if (name === 'toggle-stay') { prefs.stay = !prefs.stay; savePrefs(); if (prefs.stay && state.action === 'walk') startAction('idle', 3); if (isOpen('settings')) selectTab(settingsTab); syncStatus(); }
   else if (name === 'game') games.open(arg);
   else if (name === 'game-stop') games.stop();
+  else if (name === 'potion') { if (potion.on) openPotion(); else feedPotion(); }
+  else if (name === 'potion-off') stopPotion(false);
   else if (name === 'home') { games.stop(true); setPeek(null); pos = { ...arg }; settle(); startAction('happy', 2); }
   else if (name === 'away') {
     const back = away && !arg;
@@ -1529,7 +1635,7 @@ syncStatus();
 if (images.base && !curPet().thumb) refreshThumb();
 if (!query.has('pomoRun')) restoreLive();
 kick();
-window.__gp = { move(x) { pos.x = x; moveWindow(); refreshRect(); return { ...petRect }; }, state, timer, pet, get pos() { return pos; }, get prefs() { return prefs; }, get petRect() { return petRect; }, xRange, speak, games: () => games, pets: () => ({ pets, petId }), switchPet, addPet, offerUndo, startPomodoro, openSettings, toggleCard, openOnboard, openImgEdit, say, fillCard };
+window.__gp = { move(x) { pos.x = x; moveWindow(); refreshRect(); return { ...petRect }; }, state, timer, pet, get pos() { return pos; }, get prefs() { return prefs; }, get petRect() { return petRect; }, xRange, speak, startPotion, stopPotion, feedPotion, potion: () => ({ ...potion, timer: undefined, clock: undefined }), games: () => games, pets: () => ({ pets, petId }), switchPet, addPet, offerUndo, startPomodoro, openSettings, toggleCard, openOnboard, openImgEdit, say, fillCard };
 
 if (!settings.onboarded && !query.has('noob')) setTimeout(() => openOnboard(false), REAL ? 1200 : 0);
 else if (!query.has('quiet')) setTimeout(() => { if (canAutoSpeak() && !query.has('bubble')) { if (pet.hasImage) say('hello'); else say('placeholder'); nextBubbleAt = performance.now() + 120000; } fireSound('hello'); }, 1800);

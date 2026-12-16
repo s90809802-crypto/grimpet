@@ -44,6 +44,7 @@
 - **움직이는 그림**: 움직이는 그림 파일(GIF)을 움직임 그대로 펫으로 쓸 수 있어요.
 - **꾸미기**: 집중한 시간이 쌓이면 리본·모자·왕관 같은 꾸미기가 하나씩 열려요. 그림 위에 얹기만 하고 그림 색은 건드리지 않아요.
 - **놀이**: 별 받기, 숨바꼭질, 가위바위보.
+- **목소리 물약**: 물약을 먹이면 5분 동안 정한 말이 입체 글자가 되어 입에서 튀어나와, 화면 벽에 튕기고 바닥에 쌓여요. 목소리 크기 1~5.
 - **화면 느낌 네 가지**, 글자 크기, 한국어·영어.
 - 전체 화면·발표·줌 회의 중에는 알아서 숨어요.
 - 설정·그림·소리를 파일 하나로 **백업**할 수 있어요.
@@ -82,7 +83,7 @@
 - macOS: open the app, click **Done** on the warning, then go to **System Settings → Privacy & Security** and click **Open Anyway**.
 - Windows: on the "Windows protected your PC" screen click **More info**, then **Run anyway**.
 
-**Features:** your drawing as the pet (background removal, colours untouched, optional walk/focus/sleep/happy frames), edge-to-edge walking and multi-monitor dragging, countdowns, pomodoro with pause and a focus record, speech bubbles with quiet hours and your own lines, custom sounds, edge peeking, a wardrobe of up to 8 pets, sharing a pet as one file, animated GIF pets, accessories earned by focus time, mini-games (star catch, hide and seek, rock paper scissors), four looks, text size, Korean and English, auto-hide during full screen, presentations and Zoom meetings, and one-file backup.
+**Features:** your drawing as the pet (background removal, colours untouched, optional walk/focus/sleep/happy frames), edge-to-edge walking and multi-monitor dragging, countdowns, pomodoro with pause and a focus record, speech bubbles with quiet hours and your own lines, custom sounds, edge peeking, a wardrobe of up to 8 pets, sharing a pet as one file, animated GIF pets, accessories earned by focus time, mini-games (star catch, hide and seek, rock paper scissors), a voice potion that makes your words pop out as chunky 3D letters that bounce off the screen edges and pile up, four looks, text size, Korean and English, auto-hide during full screen, presentations and Zoom meetings, and one-file backup.
 
 **Privacy:** drawings, sounds and settings stay on your computer. The only network request is the update check. See [PRIVACY.md](PRIVACY.md).
 

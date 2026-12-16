@@ -10,6 +10,7 @@ const G = require('../shared/geometry.js');
 const { isNewerVersion } = require('../shared/remote.js');
 const Backup = require('../shared/backup.js');
 const Pets = require('../shared/pets.js');
+const Potion = require('../shared/potion.js');
 
 const REPO = 's90809802-crypto/grimpet';
 const RELEASES_API = `https://api.github.com/repos/${REPO}/releases/latest`;
@@ -154,7 +155,7 @@ function createWindow() {
   win.setIgnoreMouseEvents(true, { forward: true });
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   // 화면을 새로 읽을 때는 클릭 통과 상태를 처음 값으로 맞춘다 (어긋나면 투명한 창이 다른 앱의 클릭을 가로챈다)
-  win.webContents.on('did-start-loading', () => { ignoring = true; if (win) win.setIgnoreMouseEvents(true, { forward: true }); });
+  win.webContents.on('did-start-loading', () => { ignoring = true; if (win) win.setIgnoreMouseEvents(true, { forward: true }); if (overlay) overlay.webContents.send('overlay:clear'); });
   win.webContents.on('did-finish-load', () => { try { win.webContents.setZoomFactor(1); win.webContents.setVisualZoomLevelLimits(1, 1); } catch { /* 무시 */ } });
   win.on('close', (e) => { if (!quitting) e.preventDefault(); }); // 단축키로 창이 닫혀 펫이 사라지는 일을 막는다
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -170,7 +171,60 @@ function applyWorkspaces() {
 function applyCapture() {
   if (!win) return;
   try { win.setContentProtection(!!settings.noCapture && !SMOKE); } catch (e) { log('capture', e); }
+  if (overlay) try { overlay.setContentProtection(!!settings.noCapture && !SMOKE); } catch { /* 무시 */ }
 }
+
+// ---------- 목소리 물약: 화면 전체를 덮는 투명 창에 글자를 날린다 (클릭은 모두 뒤로 통과) ----------
+let overlay = null;
+let overlayReady = false;
+let overlayQueue = [];
+function closeOverlay() {
+  overlayQueue = [];
+  if (overlay && !overlay.isDestroyed()) overlay.destroy();
+  overlay = null; overlayReady = false;
+}
+function openOverlay(display) {
+  const b = display.bounds;
+  if (overlay && !overlay.isDestroyed()) {
+    const cur = overlay.getBounds();
+    if (cur.x !== b.x || cur.y !== b.y || cur.width !== b.width || cur.height !== b.height) overlay.setBounds(b);
+    return overlay;
+  }
+  overlay = new BrowserWindow({
+    x: b.x, y: b.y, width: b.width, height: b.height,
+    transparent: true, frame: false, resizable: false, movable: false, focusable: false,
+    minimizable: false, maximizable: false, fullscreenable: false, skipTaskbar: true, hasShadow: false,
+    alwaysOnTop: true, show: false, backgroundColor: '#00000000', enableLargerThanScreen: true,
+    webPreferences: {
+      preload: path.join(__dirname, '..', 'overlay-preload.js'),
+      contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false, spellcheck: false,
+    },
+  });
+  overlayReady = false;
+  overlay.setIgnoreMouseEvents(true);
+  overlay.setAlwaysOnTop(true, 'screen-saver');
+  if (process.platform === 'darwin') try { overlay.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: !settings.hideBusy, skipTransformProcessType: true }); } catch { /* 무시 */ }
+  try { overlay.setContentProtection(!!settings.noCapture && !SMOKE); } catch { /* 무시 */ }
+  overlay.webContents.on('will-navigate', (e) => e.preventDefault());
+  overlay.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  overlay.webContents.on('did-finish-load', () => {
+    overlayReady = true;
+    if (overlay) { overlay.showInactive(); for (const m of overlayQueue.splice(0)) overlay.webContents.send('overlay:shout', m); }
+  });
+  overlay.on('closed', () => { overlay = null; overlayReady = false; });
+  overlay.loadFile(path.join(__dirname, '..', 'renderer', 'overlay.html'));
+  return overlay;
+}
+ipcMain.on('pet:shout', (_e, s) => {
+  if (!s || typeof s !== 'object' || !Number.isFinite(s.x) || !Number.isFinite(s.y)) return;
+  const text = Potion.cleanText(s.text);
+  if (!text || !shouldShow()) return;
+  const d = screen.getDisplayNearestPoint({ x: Math.round(s.x), y: Math.round(s.y) });
+  const o = openOverlay(d);
+  const msg = { text, vol: Potion.cleanVol(s.vol), x: s.x - d.bounds.x, y: s.y - d.bounds.y, floor: d.workArea.y + d.workArea.height - d.bounds.y };
+  if (overlayReady) o.webContents.send('overlay:shout', msg); else overlayQueue.push(msg);
+});
+ipcMain.on('pet:potion-end', closeOverlay);
 
 // 왜 숨어 있는지: 'user' | 'snooze' | 'meet' | 'busy' | null(보이는 중)
 let showAnyway = false; // 자동으로 숨었을 때 "그냥 보이기"를 누르면 그 상황이 끝날 때까지 보인다
@@ -195,6 +249,7 @@ function applyVisibility() {
   const show = shouldShow();
   if (show && !win.isVisible()) win.showInactive();
   if (!show && win.isVisible()) win.hide();
+  if (!show && overlay) overlay.webContents.send('overlay:clear');
   win.webContents.send('pet:state', stateFor());
 }
 function setVisible(v) {
@@ -248,6 +303,7 @@ function buildMenu() {
     { type: 'separator' },
     ...(status.hasImage ? [] : [{ label: t('menu.addDrawing'), click: () => command('open-settings', 'character') }]),
     ...pomo,
+    status.potion ? { label: t('menu.potionOff'), click: () => command('potion-off') } : { label: t('menu.potion'), click: () => command('potion') },
     status.game
       ? { label: t('menu.playStop'), click: () => command('game-stop') }
       : { label: t('menu.play'), submenu: [['catch', 'game.catch'], ['seek', 'game.seek'], ['rps', 'game.rps']].map(([k, key]) => ({ label: t(key), click: () => command('game', k) })) },
@@ -617,7 +673,7 @@ ipcMain.on('pet:focus', () => { if (win && win.isVisible()) { win.setFocusable(t
 ipcMain.on('pet:set', (_e, key, value) => { setSetting(key, value); });
 ipcMain.on('pet:status', (_e, s) => {
   if (!s || typeof s !== 'object') return;
-  status = { game: !!s.game, dday: typeof s.dday === 'string' ? s.dday.slice(0, 60) : null, pomo: ['idle', 'run', 'paused'].includes(s.pomo) ? s.pomo : 'idle', hasImage: !!s.hasImage, stay: !!s.stay };
+  status = { game: !!s.game, dday: typeof s.dday === 'string' ? s.dday.slice(0, 60) : null, pomo: ['idle', 'run', 'paused'].includes(s.pomo) ? s.pomo : 'idle', hasImage: !!s.hasImage, stay: !!s.stay, potion: !!s.potion };
   refreshTray();
 });
 ipcMain.on('pet:menu', () => { if (win) buildMenu().popup({ window: win }); });
@@ -700,6 +756,22 @@ async function finishSmoke(ready) {
           return { a, g, emptyAway: !!away && !away.base, pngBack: !!(back && back.base && back.base.startsWith('data:image/png')), gifBack: !!(back && back.happy && back.happy.startsWith('data:image/gif')), dropped };
         })()`);
         if (Object.values(report.wardrobe).some((v) => v !== true)) smokeErrors.push(`wardrobe ${JSON.stringify(report.wardrobe)}`);
+      }
+      // 목소리 물약: 화면 전체 투명 창이 떠서 글자를 받고, 쌓이고, 끄면 창이 사라지는지
+      {
+        await win.webContents.executeJavaScript(`window.__gp.startPotion('그림펫 최고', 3)`);
+        await new Promise((r) => setTimeout(r, 1400));
+        const ov = overlay && !overlay.isDestroyed() ? overlay : null;
+        const shots = ov ? await ov.webContents.executeJavaScript('window.__shots') : -1;
+        if (ov) { try { const img = await ov.webContents.capturePage(); fs.mkdirSync(SMOKE, { recursive: true }); fs.writeFileSync(path.join(SMOKE, 'potion.png'), img.toPNG()); } catch (e) { log('potion shot', e); } }
+        await new Promise((r) => setTimeout(r, 4500));
+        const piled = ov && !ov.isDestroyed() ? await ov.webContents.executeJavaScript('window.__piled()') : -1;
+        const ob = ov ? ov.getBounds() : null;
+        const db = screen.getDisplayMatching(win.getBounds()).bounds;
+        await win.webContents.executeJavaScript('window.__gp.stopPotion(false)');
+        await new Promise((r) => setTimeout(r, 400));
+        report.potion = { shots, piled, covers: !!ob && Math.abs(ob.width - db.width) <= 2 && Math.abs(ob.height - db.height) <= 2, closed: !overlay, ob, db };
+        if (!(shots > 0) || !(piled > 0) || !report.potion.covers || !report.potion.closed) smokeErrors.push(`potion ${JSON.stringify(report.potion)}`);
       }
       // 놀이: 별 받기를 잠깐 하고 닫기, 숨바꼭질을 시작했다 그만두면 펫이 제자리로 돌아오는지
       {
